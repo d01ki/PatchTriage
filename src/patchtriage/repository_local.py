@@ -65,6 +65,12 @@ class LocalRepositoryEvidence:
     provenance: dict[str, Any]
 
 
+def _is_redirect_refusal(git_output: str) -> bool:
+    """True when git stopped at an HTTP 3xx it was told not to follow."""
+    return any(f"returned error: 30{code}" in git_output
+               for code in (1, 2, 3, 7, 8))
+
+
 def _pinned_resolve_option(reference: Any, addresses: list[str]) -> str:
     port = urlsplit(reference.normalized_url).port or 443
     bracketed = ",".join(
@@ -322,28 +328,43 @@ def scan_public_repository(
         scanner_config.write_text("", encoding="utf-8")
         environment = _tool_environment(temp_root / "home")
         (temp_root / "home").mkdir()
-        clone = [
-            git,
-            "-c", "protocol.allow=never",
-            "-c", "protocol.https.allow=always",
-            "-c", "credential.helper=",
-            "-c", "http.followRedirects=false",
-            # Connect to the addresses just checked, not a fresh DNS answer.
-            "-c", _pinned_resolve_option(reference, addresses),
-            "-c", f"core.hooksPath={os.devnull}",
-            "-c", "submodule.recurse=false",
-            "clone", "--quiet", "--depth", "1", "--single-branch",
-            "--no-recurse-submodules", "--filter=blob:limit=20m",
-            reference.normalized_url, str(checkout),
-        ]
-        try:
-            completed = _run_monitored(
-                clone, env=environment, timeout=clone_timeout,
-                monitor_path=checkout, max_bytes=max_bytes,
-                max_files=max_files, label="repository clone")
-        except subprocess.TimeoutExpired as exc:
-            raise RepositoryFetchError(
-                f"repository clone exceeded {clone_timeout} seconds") from exc
+        clone_url = reference.normalized_url
+        # Redirects stay refused, but hosts such as GitLab answer the URL
+        # copied from a browser with a 301 to the same path plus ".git".
+        # Retry that one same-host spelling instead of failing the import.
+        candidates = [clone_url]
+        if not clone_url.lower().endswith(".git"):
+            candidates.append(clone_url + ".git")
+        for attempt, clone_url in enumerate(candidates):
+            clone = [
+                git,
+                "-c", "protocol.allow=never",
+                "-c", "protocol.https.allow=always",
+                "-c", "credential.helper=",
+                "-c", "http.followRedirects=false",
+                # Connect to the addresses just checked, not a fresh DNS answer.
+                "-c", _pinned_resolve_option(reference, addresses),
+                "-c", f"core.hooksPath={os.devnull}",
+                "-c", "submodule.recurse=false",
+                "clone", "--quiet", "--depth", "1", "--single-branch",
+                "--no-recurse-submodules", "--filter=blob:limit=20m",
+                clone_url, str(checkout),
+            ]
+            try:
+                completed = _run_monitored(
+                    clone, env=environment, timeout=clone_timeout,
+                    monitor_path=checkout, max_bytes=max_bytes,
+                    max_files=max_files, label="repository clone")
+            except subprocess.TimeoutExpired as exc:
+                raise RepositoryFetchError(
+                    f"repository clone exceeded {clone_timeout} seconds"
+                ) from exc
+            detail = (completed.stderr or completed.stdout or "")
+            if (completed.returncode and attempt + 1 < len(candidates)
+                    and _is_redirect_refusal(detail)):
+                shutil.rmtree(checkout, ignore_errors=True)
+                continue
+            break
         if completed.returncode:
             detail = (completed.stderr or completed.stdout).strip()[-600:]
             raise RepositoryFetchError(
@@ -411,7 +432,7 @@ def scan_public_repository(
         provenance = {
             "provider": "local_osv_scanner",
             "repository": reference.repository,
-            "resolved_url": reference.normalized_url,
+            "resolved_url": clone_url,
             "resolved_commit": commit,
             "format": "osv",
             "scanner": "osv-scanner",

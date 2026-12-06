@@ -507,3 +507,33 @@ def test_unsafe_usn_reference_falls_back_to_the_notice_url():
                "affected": []}
     [record] = parse_usn(payload, CVE)
     assert record["url"] == "https://ubuntu.com/security/notices/USN-1234-1"
+
+
+def test_stalled_lookup_past_deadline_is_abandoned_not_awaited(
+        tmp_path, monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setenv("PATCHTRIAGE_CACHE_DIR", str(tmp_path))
+    release = threading.Event()
+
+    def handler(request):
+        # A provider that never finishes answering within the run.
+        release.wait(10)
+        return httpx.Response(200, json={"draw": 1, "data": []})
+
+    finding = _finding()
+    started = time.monotonic()
+    try:
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            summary = enrich_vendor_advisories(
+                [finding], sources="exploitdb", client=client,
+                deadline=time.monotonic() + 0.2)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 5
+    assert summary["errors"] == 1
+    assert any("time budget" in err
+               for err in finding.enrichment.vendor_lookup_errors)
+    # An abandoned search is not a completed exploit search.
+    assert "exploitdb" not in finding.enrichment.exploit_sources_checked

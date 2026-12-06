@@ -280,3 +280,122 @@ def test_unreadable_cache_directory_does_not_abort_a_merge(tmp_path,
     monkeypatch.setattr(clients, "_atomic_write_json", denied)
     clients._merge_entry_cache("epss.json", {"CVE-1": {"epss": 0.1}})
     assert clients._load_entry_cache("epss.json", 24) == {}
+
+
+def _nvd_payload(cve):
+    return {"vulnerabilities": [{"cve": {
+        "id": cve, "metrics": {}, "weaknesses": [], "references": []}}]}
+
+
+def _cve_finding(cve):
+    return Finding(key=cve, vuln_id=cve, package=Package(name="pkg"),
+                   asset=Asset(identifier="asset"))
+
+
+def test_nvd_429_backs_off_once_honoring_retry_after(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHTRIAGE_CACHE_DIR", str(tmp_path))
+    waits = []
+    monkeypatch.setattr(clients.time, "sleep", waits.append)
+    limited = FakeResponse({}, 429)
+    limited.headers = {"Retry-After": "120"}
+    entry = clients.fetch_nvd("CVE-2024-0001", FakeClient(
+        [limited, FakeResponse(_nvd_payload("CVE-2024-0001"))]))
+    assert entry["references"] == []
+    # The wait is capped so one throttled CVE cannot stall a run.
+    assert waits[0] == clients._NVD_MAX_BACKOFF_SECONDS
+
+
+def test_nvd_rate_limit_pauses_network_lookups_but_keeps_cache(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHTRIAGE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(clients.time, "sleep", lambda _: None)
+    monkeypatch.setattr(clients, "fetch_epss", lambda *a, **k: {})
+    monkeypatch.setattr(clients, "fetch_kev", lambda *a, **k: {})
+    monkeypatch.setattr(clients, "fetch_vulnrichment",
+                        lambda *a, **k: {"assessed": False})
+    clients._merge_entry_cache(
+        "nvd.json", {"CVE-2024-0003": {"score": 9.8, "references": []}})
+    calls = []
+
+    class LimitedClient:
+        def get(self, url, params=None, **kwargs):
+            calls.append(params["cveId"])
+            return FakeResponse({}, 429)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(clients.httpx, "Client", LimitedClient)
+    findings = [_cve_finding(c) for c in
+                ("CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003")]
+    clients.enrich(findings, vendor_sources=None)
+    # Only the first CVE reached NVD (request + one retry); the rest of the
+    # rolling window was skipped instead of hammering a throttling service.
+    assert calls == ["CVE-2024-0001", "CVE-2024-0001"]
+    first, skipped, cached = (f.enrichment for f in findings)
+    assert first.retrieval_status["nvd"] == "failed"
+    assert skipped.retrieval_status["nvd"] == "failed"
+    assert any("rate limiting" in err for err in skipped.retrieval_errors)
+    assert cached.retrieval_status["nvd"] == "found"
+    assert cached.nvd_cvss_score == 9.8
+    # Vulnrichment keeps running while NVD is paused.
+    assert all(f.enrichment.retrieval_status["vulnrichment"] == "not_found"
+               for f in findings)
+
+
+def test_enrichment_budget_skips_network_and_marks_coverage_failed(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHTRIAGE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("PATCHTRIAGE_ENRICH_BUDGET_SECONDS", "5")
+    monkeypatch.setattr(clients, "fetch_epss", lambda *a, **k: {})
+    monkeypatch.setattr(clients, "fetch_kev", lambda *a, **k: {})
+    # Start of the run, then the first finding inside the 5s budget; every
+    # later reading is past it.
+    readings = [0.0, 1.0]
+    monkeypatch.setattr(clients.time, "monotonic",
+                        lambda: readings.pop(0) if readings else 100.0)
+    seen = []
+
+    def nvd(cve, client, api_key=None, *, network=True):
+        seen.append((cve, network))
+        if not network:
+            raise clients.LookupSkipped("not cached")
+        return {}
+
+    def vulnrichment(cve, client, *, network=True):
+        if not network:
+            raise clients.LookupSkipped("not cached")
+        return {"assessed": False}
+
+    monkeypatch.setattr(clients, "fetch_nvd", nvd)
+    monkeypatch.setattr(clients, "fetch_vulnrichment", vulnrichment)
+    vendor_calls = []
+    import patchtriage.enrich.vendors as vendors
+    monkeypatch.setattr(vendors, "enrich_vendor_advisories",
+                        lambda *a, **k: vendor_calls.append(1))
+    within, late = _cve_finding("CVE-2024-0001"), _cve_finding("CVE-2024-0002")
+    clients.enrich([within, late], vendor_sources="auto")
+    assert seen == [("CVE-2024-0001", True), ("CVE-2024-0002", False)]
+    assert within.enrichment.retrieval_status["vulnrichment"] == "not_found"
+    assert late.enrichment.retrieval_status == {
+        "epss": "not_found", "kev": "not_listed", "nvd": "failed",
+        "vulnrichment": "failed"}
+    assert any("time budget" in err for err in late.enrichment.retrieval_errors)
+    assert vendor_calls == []
+    assert any("time budget" in err
+               for err in within.enrichment.vendor_lookup_errors)
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("", clients.DEFAULT_ENRICH_BUDGET_SECONDS),
+    ("120", 120.0),
+    ("0", clients.DEFAULT_ENRICH_BUDGET_SECONDS),
+    ("nan", clients.DEFAULT_ENRICH_BUDGET_SECONDS),
+    ("soon", clients.DEFAULT_ENRICH_BUDGET_SECONDS),
+])
+def test_enrich_budget_setting(monkeypatch, raw, expected):
+    monkeypatch.setenv("PATCHTRIAGE_ENRICH_BUDGET_SECONDS", raw)
+    assert clients.enrich_budget_seconds() == expected

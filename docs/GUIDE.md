@@ -538,6 +538,15 @@ assessment. Exploit-DB is searched live for each CVE on every run and its
 results are never written to disk; a failed search is not recorded as a
 completed exploit search.
 
+When NVD rate-limits a run (HTTP 403 or 429), PatchTriage waits once, as long
+as `Retry-After` asks and at most 10 seconds, then stops NVD requests for 30
+seconds while still using cached NVD records and the other sources. Per-CVE
+lookups share one time budget per run, 900 seconds by default
+(`PATCHTRIAGE_ENRICH_BUDGET_SECONDS`). Past it, only cached records are used;
+every lookup that was skipped is recorded as failed, so the result is marked
+coverage incomplete instead of the run staying open. Re-running fills the gaps
+from the cache.
+
 ## Optional AI explanations
 
 The `ai` backend is provider-neutral. Choose exactly where finding evidence is

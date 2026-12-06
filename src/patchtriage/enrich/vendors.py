@@ -8,8 +8,10 @@ for an operator; exploitation likelihood continues to come from KEV/EPSS.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 import httpx
@@ -361,9 +363,14 @@ def _load_vendor_cache() -> dict[str, dict[str, list[dict]]]:
 def enrich_vendor_advisories(
     findings: list[Finding], sources: str | Iterable[str] = "auto",
     github_token: str | None = None, client: httpx.Client | None = None,
-    max_cves: int = 50,
+    max_cves: int = 50, deadline: float | None = None,
 ) -> dict:
-    """Attach official vendor records in place; source failures are non-fatal."""
+    """Attach official vendor records in place; source failures are non-fatal.
+
+    ``deadline`` is a :func:`time.monotonic` instant. Per-CVE lookups still
+    pending then are abandoned and recorded as failed, so a slow or stalling
+    provider cannot hold the run open.
+    """
     requested = parse_sources(sources)
     ranked = sorted(
         {f.vuln_id for f in findings if f.vuln_id.startswith("CVE-")},
@@ -451,20 +458,33 @@ def enrich_vendor_advisories(
         def lookup(job: tuple[str, str]) -> list[dict]:
             return _fetch_one(job[0], job[1], client, token)
 
-        with ThreadPoolExecutor(max_workers=EXPLOITDB_CONCURRENCY) as slow, \
-                ThreadPoolExecutor(max_workers=PER_CVE_CONCURRENCY) as pool:
+        slow = ThreadPoolExecutor(max_workers=EXPLOITDB_CONCURRENCY)
+        pool = ThreadPoolExecutor(max_workers=PER_CVE_CONCURRENCY)
+        try:
             futures = {
                 (slow if job[0] == "exploitdb" else pool).submit(lookup, job):
                 job for job in jobs}
             for future, (source, cve) in futures.items():
+                remaining = (None if deadline is None
+                             else max(0.0, deadline - time.monotonic()))
                 try:
-                    cache[source][cve] = future.result()
+                    cache[source][cve] = future.result(timeout=remaining)
+                except FutureTimeout:
+                    future.cancel()
+                    errors[(source, cve)] = (
+                        "skipped: enrichment time budget exhausted")
+                    continue
                 except (httpx.HTTPError, ValueError, TypeError,
                         KeyError, AttributeError) as exc:
                     errors[(source, cve)] = str(exc)
                     continue
                 if source not in _LIVE_ONLY_SOURCES:
                     fetched[f"{source}:{cve}"] = {"rows": cache[source][cve]}
+        finally:
+            # Never wait on an abandoned request; its result is discarded.
+            wait = deadline is None
+            slow.shutdown(wait=wait, cancel_futures=not wait)
+            pool.shutdown(wait=wait, cancel_futures=not wait)
         _merge_entry_cache(VENDOR_CACHE, fetched,
                            max_age_hours=VENDOR_CACHE_HOURS,
                            keep_key=_vendor_cache_key)
