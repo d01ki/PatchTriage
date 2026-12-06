@@ -46,6 +46,13 @@ NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 # decision points onto the CVE record as an Authorized Data Publisher (ADP),
 # so the record itself -- not a mirror of it -- is the authoritative source.
 CVE_RECORD_URL = "https://cveawg.mitre.org/api/cve"
+# NVD answers a rate-limited client with 403 or 429.
+_NVD_RATE_LIMIT_STATUSES = (403, 429)
+_NVD_DEFAULT_BACKOFF_SECONDS = 6.0
+_NVD_MAX_BACKOFF_SECONDS = 10.0
+# NVD's limit is a rolling 30-second window.
+NVD_RATE_LIMIT_PAUSE_SECONDS = 30.0
+DEFAULT_ENRICH_BUDGET_SECONDS = 900.0
 
 _EXPLOIT_REFERENCE_DOMAINS = ("exploit-db.com", "packetstormsecurity.com")
 
@@ -360,16 +367,53 @@ def _valid_kev_cache(value: Any) -> bool:
         for cve, entry in value.items())
 
 
+class LookupSkipped(ValueError):
+    """A per-CVE lookup was not attempted; the cache had no entry for it."""
+
+
+def enrich_budget_seconds() -> float:
+    """Wall-clock budget for one run's per-CVE network lookups."""
+    raw = os.environ.get("PATCHTRIAGE_ENRICH_BUDGET_SECONDS", "")
+    try:
+        value = float(raw) if raw.strip() else DEFAULT_ENRICH_BUDGET_SECONDS
+    except ValueError:
+        return DEFAULT_ENRICH_BUDGET_SECONDS
+    return value if math.isfinite(value) and value > 0 else \
+        DEFAULT_ENRICH_BUDGET_SECONDS
+
+
+def _nvd_backoff_seconds(response: httpx.Response) -> float:
+    try:
+        value = float(getattr(response, "headers", {}).get("Retry-After", ""))
+    except ValueError:
+        return _NVD_DEFAULT_BACKOFF_SECONDS
+    if not math.isfinite(value):
+        return _NVD_DEFAULT_BACKOFF_SECONDS
+    return min(max(value, 1.0), _NVD_MAX_BACKOFF_SECONDS)
+
+
+def is_nvd_rate_limit(exc: BaseException) -> bool:
+    return (isinstance(exc, httpx.HTTPStatusError)
+            and exc.response.status_code in _NVD_RATE_LIMIT_STATUSES)
+
+
 # ------------------------------------------------------------------ NVD
-def fetch_nvd(cve: str, client: httpx.Client, api_key: str | None = None) -> dict:
-    """Single-CVE NVD lookup (per-CVE cache; NVD rate limits are strict)."""
+def fetch_nvd(cve: str, client: httpx.Client, api_key: str | None = None,
+              *, network: bool = True) -> dict:
+    """Single-CVE NVD lookup (per-CVE cache; NVD rate limits are strict).
+
+    With ``network=False`` only the cache is consulted, and a miss raises
+    :class:`LookupSkipped` instead of contacting NVD.
+    """
     cache = _load_entry_cache("nvd.json", max_age_hours=24 * 7)
     if cve in cache and cache[cve]:
         return cache[cve]
+    if not network:
+        raise LookupSkipped("not cached and not fetched")
     headers = {"apiKey": api_key} if api_key else {}
     r = client.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=30)
-    if r.status_code == 403:  # rate limited — back off once
-        time.sleep(6)
+    if r.status_code in _NVD_RATE_LIMIT_STATUSES:  # rate limited: back off once
+        time.sleep(_nvd_backoff_seconds(r))
         r = client.get(NVD_URL, params={"cveId": cve}, headers=headers, timeout=30)
     r.raise_for_status()
     payload = r.json()
@@ -478,7 +522,8 @@ def parse_vulnrichment_ssvc(record: Any) -> dict:
     return {}
 
 
-def fetch_vulnrichment(cve: str, client: httpx.Client) -> dict:
+def fetch_vulnrichment(cve: str, client: httpx.Client, *,
+                       network: bool = True) -> dict:
     """Fetch one CVE record's CISA SSVC decision points, with a disk cache.
 
     The cached entry always records that a lookup *happened*: an enriched CVE
@@ -491,6 +536,8 @@ def fetch_vulnrichment(cve: str, client: httpx.Client) -> dict:
     cached = cache.get(cve)
     if isinstance(cached, dict) and cached:
         return cached
+    if not network:
+        raise LookupSkipped("not cached and not fetched")
     response = client.get(
         f"{CVE_RECORD_URL}/{cve}",
         headers={"Accept": "application/json"},
@@ -583,6 +630,14 @@ def enrich(findings: list[Finding], nvd_api_key: str | None = None,
             )
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             kev_error = f"{type(exc).__name__}: {exc}"
+        # Per-CVE lookups run one after another, so a slow or throttling
+        # provider must not hold a run open indefinitely: past the budget only
+        # cached records are used and every miss is recorded as a failure.
+        budget = enrich_budget_seconds()
+        deadline = time.monotonic() + budget
+        budget_note = (f"skipped: enrichment time budget ({budget:g}s) "
+                       "exhausted; retry the run to fill it from cache")
+        nvd_paused_until = 0.0
         for i, f in enumerate(findings):
             e = f.enrichment
             e.enriched_at = now
@@ -629,10 +684,23 @@ def enrich(findings: list[Finding], nvd_api_key: str | None = None,
                     e.retrieval_status["kev"] = (
                         "listed" if k else "not_listed")
                     e.sources.append("kev")
+            now_mono = time.monotonic()
+            over_budget = now_mono >= deadline
             if use_nvd:
+                nvd_paused = now_mono < nvd_paused_until
                 try:
-                    n = fetch_nvd(f.vuln_id, client, nvd_api_key)
+                    n = fetch_nvd(f.vuln_id, client, nvd_api_key,
+                                  network=not (over_budget or nvd_paused))
+                except LookupSkipped:
+                    e.retrieval_status["nvd"] = "failed"
+                    e.retrieval_errors.append(
+                        f"NVD: {budget_note}" if over_budget else
+                        "NVD: skipped: NVD is rate limiting this client; "
+                        "set NVD_API_KEY for a higher limit")
                 except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                    if is_nvd_rate_limit(exc):
+                        nvd_paused_until = (time.monotonic()
+                                            + NVD_RATE_LIMIT_PAUSE_SECONDS)
                     e.retrieval_status["nvd"] = "failed"
                     e.retrieval_errors.append(
                         f"NVD: {type(exc).__name__}: {exc}")
@@ -651,7 +719,12 @@ def enrich(findings: list[Finding], nvd_api_key: str | None = None,
                 e.retrieval_status["nvd"] = "disabled"
             if use_vulnrichment:
                 try:
-                    entry = fetch_vulnrichment(f.vuln_id, client)
+                    entry = fetch_vulnrichment(f.vuln_id, client,
+                                               network=not over_budget)
+                except LookupSkipped:
+                    e.retrieval_status["vulnrichment"] = "failed"
+                    e.retrieval_errors.append(
+                        f"CISA Vulnrichment: {budget_note}")
                 except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
                     e.retrieval_status["vulnrichment"] = "failed"
                     e.retrieval_errors.append(
@@ -673,13 +746,18 @@ def enrich(findings: list[Finding], nvd_api_key: str | None = None,
                 e.retrieval_status["vulnrichment"] = "disabled"
             if progress:
                 progress(i + 1, len(findings))
-        if vendor_sources:
+        if vendor_sources and time.monotonic() >= deadline:
+            for f in findings:
+                if f.vuln_id.startswith("CVE-"):
+                    f.enrichment.vendor_lookup_errors.append(
+                        f"vendor: {budget_note}")
+        elif vendor_sources:
             # Deferred import keeps vendor adapters out of the fully offline
             # bundled-snapshot path.
             from .vendors import enrich_vendor_advisories
             enrich_vendor_advisories(
                 findings, sources=vendor_sources, github_token=github_token,
-                client=client)
+                client=client, deadline=deadline)
     return findings
 
 
