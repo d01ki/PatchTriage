@@ -80,6 +80,63 @@ def test_local_scan_uses_static_tools_and_records_commit(monkeypatch):
     assert "--all-packages" in scanner
 
 
+def _redirecting_clone(calls, *, redirect_status="301"):
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        if "clone" in command:
+            url = command[-2]
+            if not url.endswith(".git"):
+                return SimpleNamespace(
+                    returncode=128, stdout="",
+                    stderr=f"fatal: unable to access '{url}/': The requested "
+                           f"URL returned error: {redirect_status}")
+            checkout = Path(command[-1])
+            checkout.mkdir()
+            (checkout / "package-lock.json").write_text("{}", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if "rev-parse" in command:
+            return SimpleNamespace(returncode=0, stdout="c" * 40, stderr="")
+        output = Path(command[command.index("--output-file") + 1])
+        output.write_text('{"results": []}', encoding="utf-8")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    return fake_run
+
+
+def test_browser_url_retries_once_with_git_suffix(monkeypatch):
+    monkeypatch.setattr(local, "_public_addresses", lambda *args: ["93.184.216.34"])
+    calls = []
+    fake_run = _redirecting_clone(calls)
+    monkeypatch.setattr(local, "_run_monitored", fake_run)
+    monkeypatch.setattr(local.subprocess, "run", fake_run)
+    result = local.scan_public_repository(
+        "https://gitlab.example/acme/widgets",
+        git_binary="git", scanner_binary="osv-scanner",
+    )
+    clones = [command for command in calls if "clone" in command]
+    assert [command[-2] for command in clones] == [
+        "https://gitlab.example/acme/widgets",
+        "https://gitlab.example/acme/widgets.git",
+    ]
+    # Redirects are still never followed; only the same-host spelling is tried.
+    assert all("http.followRedirects=false" in command for command in clones)
+    assert result.provenance["resolved_url"] == (
+        "https://gitlab.example/acme/widgets.git")
+
+
+def test_non_redirect_clone_failure_is_not_retried(monkeypatch):
+    monkeypatch.setattr(local, "_public_addresses", lambda *args: ["93.184.216.34"])
+    calls = []
+    fake_run = _redirecting_clone(calls, redirect_status="404")
+    monkeypatch.setattr(local, "_run_monitored", fake_run)
+    monkeypatch.setattr(local.subprocess, "run", fake_run)
+    with pytest.raises(local.RepositoryFetchError, match="404"):
+        local.scan_public_repository(
+            "https://gitlab.example/acme/widgets",
+            git_binary="git", scanner_binary="osv-scanner",
+        )
+    assert len([command for command in calls if "clone" in command]) == 1
+
+
 def test_local_scan_does_not_call_result_clean_without_manifest(monkeypatch):
     monkeypatch.setattr(local, "_public_addresses", lambda *args: ["93.184.216.34"])
 
