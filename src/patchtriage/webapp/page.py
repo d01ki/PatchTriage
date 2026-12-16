@@ -273,11 +273,11 @@ _TEMPLATE = r"""<!doctype html>
   @font-face{font-family:"IBM Plex Mono";src:url("/fonts/IBMPlexMono-Medium.woff2") format("woff2");font-weight:500;font-style:normal;font-display:swap}
 
   :root{
-  color-scheme:dark;
-  --bg:#050b1d;--s1:#08112b;--s2:#0b1534;--line:#141e3b;--line2:#1f2a4a;
-  --ink:#e9edf8;--mut:#99a4c9;--dim:#6d7899;--acc:#cb3cff;--acc2:#7f25fb;
+  color-scheme:light;
+  --bg:#ffffff;--s1:#ffffff;--s2:#f6f7fb;--line:#e2e4ec;--line2:#c6c9da;
+  --ink:#17172b;--mut:#50566d;--dim:#626880;--acc:#6236cf;--acc2:#6536dc;
   --glow:0 0 0 1px var(--acc);
-  --c-immediate:#ff5a65;--c-outofcycle:#fdb52a;--c-scheduled:#00c2ff;--c-defer:#7e89ac;
+  --c-immediate:#c42b44;--c-outofcycle:#995400;--c-scheduled:#006eaa;--c-defer:#58637b;
   --void:var(--bg);--void2:var(--s1);--panel:var(--s1);--panel2:var(--s2);
   --muted:var(--mut);--paper:var(--bg);--dark:var(--ink);--glass:var(--s1);--surface:var(--s2);
   --hot:var(--ink);--amber:var(--mut);--blue:var(--acc2);--cyan:var(--acc);--accent:var(--acc);
@@ -446,9 +446,9 @@ _TEMPLATE = r"""<!doctype html>
 
   .btn:hover,.btn.ghost:hover,.btn.attach:hover,.btn.danger:hover,.sidebarfoot .btn:hover{background:var(--s2);border-color:var(--line2)}
 
-  /* Dashdark violet: white text meets 4.5:1 on #7f25fb. */
+  /* Dashdark violet: white text meets 4.5:1 on #6536dc. */
   .btn.primary{background:var(--acc2);border-color:var(--acc2);color:#fff;border-radius:980px}
-  .btn.primary:hover{background:#8f3bff;border-color:#8f3bff}
+  .btn.primary:hover{background:#5023bb;border-color:#5023bb}
   .btn{transition:background-color 160ms ease,border-color 160ms ease,transform 160ms cubic-bezier(.23,1,.32,1)}
   .btn:active:not(:disabled){transform:scale(.97)}
   @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled){transform:none}}
@@ -532,7 +532,7 @@ _TEMPLATE = r"""<!doctype html>
   .priority[data-outcome]{font:600 13px var(--ui-font);border:1px solid var(--outcome);color:var(--outcome-ink);background:color-mix(in srgb,var(--outcome) 8%,transparent);border-radius:5px}
   .priority.no-findings{color:var(--ink);background:var(--s2)}
   .resulttab[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
-  .tag.hot{border-color:color-mix(in srgb,var(--c-immediate) 40%,transparent);color:#ff8a8d;background:color-mix(in srgb,var(--c-immediate) 8%,transparent)}
+  .tag.hot{border-color:color-mix(in srgb,var(--c-immediate) 40%,transparent);color:#a41f37;background:color-mix(in srgb,var(--c-immediate) 8%,transparent)}
   /* Decision path: a flat canvas where only the chosen route carries color. */
   .treecanvas{background:var(--s1);border:1px solid var(--line);border-radius:8px;padding:14px 16px 12px}
   .treecanvas svg,.treecanvas svg.tree{max-height:none}
@@ -662,7 +662,7 @@ _TEMPLATE = r"""<!doctype html>
 
   /* Add a target: a single-column sheet that asks plain questions. */
   #contextdialog{width:min(560px,calc(100% - 32px));padding:0;border:1px solid var(--line);border-radius:18px;background:var(--s1)}
-  #contextdialog::backdrop{background:rgba(4,8,22,.7)}
+  #contextdialog::backdrop{background:rgba(25,21,52,.34)}
   #contextdialog .add{margin:0;padding:0;border:0;background:none}
   #contextdialog .addhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:22px 24px 6px;border:0}
   #contextdialog .addhead h3{margin:0;font:600 21px var(--ui-font);letter-spacing:-.02em;color:var(--ink)}
@@ -705,11 +705,27 @@ _TEMPLATE = r"""<!doctype html>
   #contextdialog .ssvcabout>summary::before,#contextdialog .ssvcabout>summary::after{content:none}
   @media(max-width:560px){#contextdialog .addrow{grid-template-columns:minmax(0,1fr)}#contextdialog .ssvcfield{grid-template-columns:minmax(0,1fr)}#contextdialog .form{padding:12px 16px 18px}#contextdialog .addhead{padding:18px 16px 4px}}
 
-  /* Decision path: the chosen route reads in white so the outcome keeps the only color. */
+  /* Decision path: the chosen route uses dark ink so the outcome keeps the only color. */
   .tree .edge.on{stroke:var(--ink)}
   .tree .edge.final{stroke:var(--outcome)}
   .tree .node.on rect{stroke:var(--ink)}
   .treelegend .swatch.path{background:var(--ink)}
+
+  .landing{background:var(--bg)}
+  .landing h1 em,.landing .eyebrow,.landing .nodecode{color:var(--acc)}
+  .landing .proof,.landing .benchmarkcopy,.landing .outcome,.workspace .result,.workspace .sidebar{
+    border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 14px #25154e08}
+  .landing .proof{box-shadow:0 16px 44px #42258012,0 2px 6px #42258008}
+  .landing .node{background:#f7f5ff;border-color:#e6dfff;border-radius:10px}
+  .workspace{background:#f7f8fc}
+  .workspace .sidebar{padding:14px}
+  .btn.primary{box-shadow:0 3px 8px #5321b621}
+  .btn.ghost:hover,.target:hover,.queuetable tbody tr:hover{background:#f5f2ff;color:var(--ink)}
+  .target.active{background:#f1edff;border-color:var(--acc)}
+  .queuetable th,.ssvcinputtable th{background:var(--s2)}
+  :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+  #contextdialog,dialog{box-shadow:0 24px 80px #23184426;border-radius:16px}
+  @media(max-width:700px){.workspace .sidebar{padding:10px}}
 </style></head>
 <body>
 <header class="topbar">
