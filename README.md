@@ -1,7 +1,6 @@
 # PatchTriage : Evidence-Driven Patch Prioritization
 
 
-[![Deploy](https://github.com/d01ki/PatchTriage/actions/workflows/deploy.yml/badge.svg)](https://github.com/d01ki/PatchTriage/actions/workflows/deploy.yml)
 [![CI](https://github.com/d01ki/PatchTriage/actions/workflows/ci.yml/badge.svg)](https://github.com/d01ki/PatchTriage/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Decision model: CERT/CC SSVC Deployer](https://img.shields.io/badge/decision-CERT%2FCC%20SSVC%20Deployer-5b5bd6.svg)](https://certcc.github.io/SSVC/howto/deployer_tree/)
@@ -17,7 +16,6 @@ to produce an action queue: **Immediate**, **Out-of-Cycle**, **Scheduled**, or
 > backends only explain; their claims are checked against the deterministic
 > result.
 
-**Live tool:** [patch-triage.com](https://patch-triage.com/) ·
 **Demo video:** [youtu.be/UxSTwKSwf0U](https://youtu.be/UxSTwKSwf0U)
 
 [![Watch the PatchTriage demo video on YouTube](https://img.youtube.com/vi/UxSTwKSwf0U/hqdefault.jpg)](https://youtu.be/UxSTwKSwf0U)
