@@ -711,7 +711,7 @@ _TEMPLATE = r"""<!doctype html>
   .tree .node.on rect{stroke:var(--ink)}
   .treelegend .swatch.path{background:var(--ink)}
 
-  .landing{background:radial-gradient(ellipse at 81% 28%,#efeaff,transparent 43%),#fff}
+  .landing{background:var(--bg)}
   .landing h1 em,.landing .eyebrow,.landing .nodecode{color:var(--acc)}
   .landing .proof,.landing .benchmarkcopy,.landing .outcome,.workspace .result,.workspace .sidebar{
     border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 14px #25154e08}
@@ -725,7 +725,7 @@ _TEMPLATE = r"""<!doctype html>
   .queuetable th,.ssvcinputtable th{background:var(--s2)}
   :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
   #contextdialog,dialog{box-shadow:0 24px 80px #23184426;border-radius:16px}
-  @media(max-width:700px){.workspace .sidebar{padding:10px}.landing{background:#fff}}
+  @media(max-width:700px){.workspace .sidebar{padding:10px}}
 </style></head>
 <body>
 <header class="topbar">
