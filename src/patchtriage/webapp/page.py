@@ -783,7 +783,7 @@ _TEMPLATE = r"""<!doctype html>
 <section class="pt-wrap pt-intro">
   <div>
     <span class="pt-label">Open-source patch prioritization</span>
-    <h1 id="home-title" tabindex="-1">Patch what<br>matters <em>first.</em></h1>
+    <h1 id="home-title" tabindex="-1">Patch what matters <em>first.</em></h1>
     <p>Turn a scan or SBOM into a patch queue your team can explain. See which fixes need action today and which can wait for the next release.</p>
     <div class="pt-actions"><a class="btn primary" href="#workspace">Open workspace →</a><button class="btn ghost run-control" id="landing-demo">Try the offline demo</button></div>
   </div>
@@ -807,13 +807,13 @@ _TEMPLATE = r"""<!doctype html>
   </div>
 </section></div>
 <section class="pt-wrap pt-split">
-  <div><span class="pt-label">Inside a decision</span><h2>Why does this fix come first?</h2>
-  <p>Follow the spring-beans example through the four factors in the CERT/CC SSVC Deployer model. Expand each factor to see what the reviewer checks.</p>
+  <div><span class="pt-label">Inside a decision</span><h2>Severity informs. Your environment decides.</h2>
+  <p>Immediate decisions require a clear rationale. Follow the spring-beans example through the four factors in the CERT/CC SSVC Deployer model. Expand each factor to see what the reviewer checks.</p>
   <div class="pt-result"><strong class="pt-tag pt-0">Immediate</strong> Prioritize the web-frontend upgrade now.</div></div>
-  <div><details open><summary>Exploitation<span>Active</span></summary><p>Is the vulnerability being exploited in practice? In this example, active exploitation has been reported. A public proof of concept alone would be a different signal.</p></details>
-  <details><summary>System exposure<span>Open</span></summary><p>Who can reach the affected service? The web frontend accepts traffic from the public internet.</p></details>
-  <details><summary>Automatable<span>Yes</span></summary><p>Can exploitation be repeated at scale without a person intervening for each target? This example assumes the reviewer confirmed it can.</p></details>
-  <details><summary>Human impact<span>High</span></summary><p>What happens if the service is compromised? The assessment combines disruption to the mission with potential harm to people.</p></details></div>
+  <div><details open><summary>Exploitation<span>Active</span></summary><p><b>What are attackers doing?</b> <small>SSVC · E</small> In this example, active exploitation has been reported. A public proof of concept alone would be a different signal.</p></details>
+  <details><summary>System exposure<span>Open</span></summary><p><b>How reachable is this system?</b> <small>SSVC · EXP</small> The web frontend accepts traffic from the public internet.</p></details>
+  <details><summary>Automatable<span>Yes</span></summary><p><b>Can exploitation be automated?</b> Can exploitation be repeated at scale without a person intervening for each target? <small>SSVC · A</small> This example assumes the reviewer confirmed it can.</p></details>
+  <details><summary>Human impact<span>High</span></summary><p><b>What happens if exploitation succeeds?</b> <small>SSVC · HI</small> The assessment combines disruption to the mission with potential harm to people.</p></details></div>
 </section>
 <section class="pt-end"><div class="pt-wrap"><h2>Explore a sample report</h2><p>Run the offline demo with bundled data. No repository or API keys required.</p><div class="pt-actions"><button class="btn primary run-control" id="tour-demo">Run the offline demo →</button><a class="btn ghost" href="#workspace">Open workspace</a></div></div></section>
 </main>
