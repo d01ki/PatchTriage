@@ -12,7 +12,7 @@ const script = template.split('<script>')[1].split('</script>')[0]
   .replace('__SSVC_LABELS__', '{}').replace('__HUMAN_IMPACT__', '{}')
   .replace(/\nboot\(\)\.catch\(showBootError\);\s*$/, '');
 
-function runtime() {
+function runtime(preferences = new Map()) {
   const elements = new Map(), storage = new Map(), notices = [];
   let now = Date.now();
   const sandbox = {
@@ -21,11 +21,16 @@ function runtime() {
     Date: class extends Date { static now() { return now; } },
     setTimeout: (fn, ms) => setTimeout(() => { now += ms; fn(); }, ms >= 15000 ? ms : 0),
     clearTimeout,
+    localStorage: {getItem: k => preferences.get(k), setItem: (k,v) => preferences.set(k,v)},
     document: {
+      documentElement: {dataset: {}},
+      querySelector(selector) { return this.getElementById(selector); },
       getElementById(id) {
         if (!elements.has(id)) elements.set(id, {
           value: '', disabled: false, innerHTML: '', textContent: '',
-          addEventListener() {}, querySelectorAll() {return [];},
+          addEventListener(name, fn) { this['on'+name] = fn; },
+          setAttribute(name, value) { this[name] = value; },
+          querySelectorAll() {return [];},
           classList: {toggle() {}}, options: [], selectedIndex: 0,
         });
         return elements.get(id);
@@ -209,4 +214,17 @@ test('a lost submission with no recoverable job offers retry without resubmittin
   r.run(`STATUS.set('target0',{state:'disconnected'})`);
   await r.run(`reconnectTarget('target0')`);
   assert.equal(calls,1);assert.equal(r.run(`STATUS.get('target0').state`),'interrupted');
+});
+
+test('tour starts light and restores the selected theme across visits', () => {
+  const prefs = new Map();
+  const doc = runtime(prefs).ctx.document;
+  assert.equal(doc.documentElement.dataset.theme, 'light');
+  doc.getElementById('theme-toggle').onclick();
+  const next = runtime(prefs).ctx.document;
+  assert.equal(next.documentElement.dataset.theme, 'dark');
+  assert.equal(next.getElementById('console-theme').media, 'not all');
+  next.getElementById('theme-toggle').onclick();
+  assert.equal(next.getElementById('console-theme').media, 'all');
+  assert.equal(prefs.get('patchtriage-theme'), 'light');
 });
