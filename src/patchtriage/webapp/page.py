@@ -733,6 +733,46 @@ _TEMPLATE = r"""<!doctype html>
   .topbar .topactions{flex-wrap:wrap}
   #theme-toggle[aria-pressed="true"]{background:#303d60;color:#fff;border-color:#8299ef}
   @media(max-width:600px){.topbar{height:auto;flex-wrap:wrap;padding:10px 12px}.topbar .topactions{gap:6px}}
+  #home{--pt-soft:#f6f8fd;--pt-accent:#4338ca;--pt-copy:#50596e;--pt-card:white;display:block;padding:0;overflow:auto}
+  #home[hidden]{display:none}
+  [data-theme=dark] #home{--pt-card:#151a25;--pt-soft:#10141e;--pt-accent:#a5b4fc;--pt-copy:#b5bfd2}
+  #home .pt-wrap{width:min(1140px,90%);margin:auto;padding:clamp(52px,7vw,104px) 0}
+  #home .pt-intro,#home .pt-split{display:grid;grid-template-columns:1fr 1fr;gap:7%;align-items:center}
+  #home .pt-label,#home article span{font:600 12px/1.5 monospace;text-transform:uppercase;letter-spacing:.09em;color:var(--pt-accent)}
+  #home h1,#home h2,#home h3{max-width:none;color:var(--ink);margin:16px 0;line-height:1.08;letter-spacing:-.045em;font-weight:600}
+  #home h1{font-size:clamp(44px,5.8vw,82px)}
+  #home h1 em{font-style:normal;color:var(--pt-accent)}
+  #home h2{font-size:clamp(32px,3.5vw,48px)}
+  #home h3{font-size:22px;letter-spacing:-.02em}
+  #home p,#home .pt-note{margin:0;color:var(--pt-copy);font-size:16px;line-height:1.65}
+  #home .pt-intro p{font-size:18px;max-width:46ch}
+  #home .pt-actions,#home .pt-result{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:28px}
+  #home .pt-actions .btn{padding:12px 18px;font-size:15px;width:auto;border-radius:8px}
+  #home .pt-panel{background:var(--pt-card);padding:clamp(16px,2vw,28px);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 68px #3535a018,0 4px 12px #15153708}
+  #home .pt-bar,#home .pt-row,#home summary{display:flex;align-items:center;gap:14px}
+  #home .pt-bar{justify-content:space-between;font-size:19px}
+  #home .pt-strip{display:flex;gap:4px;margin:18px 0 8px}
+  #home i{flex:1;border-radius:3px;height:6px;background:#e45868}
+  #home i:nth-child(2){background:#f18c3c}#home i:nth-child(3){background:#edc343}#home i:last-child{background:#37ad83}
+  #home .pt-row{padding:12px 0;border-bottom:1px solid var(--line);font-size:15px}
+  #home .pt-row>span,#home small{display:block;font-size:13px;color:var(--pt-copy)}
+  #home .pt-row strong,#home summary span{margin-left:auto}
+  #home .pt-tag{padding:4px 9px;font-size:12px;border-radius:6px;white-space:nowrap}
+  .pt-0{color:#ac2037;background:#ffe8ed}.pt-1{color:#994205;background:#ffeddc}.pt-2{color:#765300;background:#fff4bd}.pt-3{color:#066347;background:#dcf8ee}
+  #home .pt-note{padding:14px 16px;background:var(--pt-soft);border-radius:9px;font-size:14px;margin-top:18px}
+  #home .pt-note b{color:var(--ink)}
+  #home .pt-band,#home .pt-end{background:var(--pt-soft);border-block:1px solid var(--line)}
+  #home .pt-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:40px;margin-top:42px}
+  #home article{border-top:1px solid var(--line);padding-top:20px}
+  #home details{border-bottom:1px solid var(--line);background:transparent;padding:0}
+  #home summary{cursor:pointer;padding:20px 0;font-weight:600;list-style:none}
+  #home summary span{color:var(--pt-accent);font-size:14px}
+  #home summary::after{content:"+"}#home details[open] summary::after{content:"−"}
+  #home details p{padding-bottom:20px}
+  #home .pt-end{text-align:center}#home .pt-end .pt-actions{justify-content:center}
+  @media(max-width:1000px){#home{overflow:visible}}
+  @media(max-width:840px){#home .pt-intro,#home .pt-split,#home .pt-steps{grid-template-columns:1fr;gap:32px}#home .pt-intro p{max-width:60ch}}
+  @media(max-width:480px){#home .pt-actions .btn{width:100%}#home .pt-row>span{display:none}#home .pt-row{gap:5px}#home .pt-tag{font-size:11px}}
 </style></head>
 <body>
 <header class="topbar">
@@ -740,40 +780,42 @@ _TEMPLATE = r"""<!doctype html>
   <div class="topactions"><button type="button" class="btn small ghost" id="theme-toggle" aria-pressed="false">Dark mode</button><a class="btn small ghost" id="home-link" href="#home" hidden>Home</a><a class="btn small ghost" id="workspace-link" href="#workspace">Open workspace →</a><button class="btn small run-control" id="demo">Run the offline demo</button></div>
 </header>
 <main class="landing" id="home" aria-labelledby="home-title">
-<section class="hero">
+<section class="pt-wrap pt-intro">
   <div>
-    <div class="eyebrow">Evidence-informed deployment decisions</div>
-    <h1 id="home-title" tabindex="-1">Patch what matters <em>first.</em></h1>
-    <p>Turn vulnerability evidence and your system context into a clear patching priority — with a decision path you can explain.</p>
-    <div class="heroactions"><a class="btn primary" href="#workspace">Open workspace →</a><button class="btn ghost run-control" id="landing-demo">Try the offline demo</button></div>
+    <span class="pt-label">Open-source patch prioritization</span>
+    <h1 id="home-title" tabindex="-1">Patch what<br>matters <em>first.</em></h1>
+    <p>Turn a scan or SBOM into a patch queue your team can explain. See which fixes need action today and which can wait for the next release.</p>
+    <div class="pt-actions"><a class="btn primary" href="#workspace">Open workspace →</a><button class="btn ghost run-control" id="landing-demo">Try the offline demo</button></div>
   </div>
-  <div class="proof" aria-label="PatchTriage decision flow">
-    <div class="proofhead"><span>Why this patch first?</span><span>auditable signal path</span></div>
-    <div class="flow">
-      <div class="node"><span class="nodecode">01 / FIND</span><strong>Scanner evidence</strong><small>CVE · package · fixed version</small></div>
-      <div class="arrow">→</div>
-      <div class="node"><span class="nodecode">02 / THREAT</span><strong>Exploitation state</strong><small>Active · Public PoC · None · EPSS watch signal</small></div>
-      <div class="arrow">→</div>
-      <div class="node"><span class="nodecode">03 / STAKEHOLDER</span><strong>SSVC factors</strong><small>Exposure · Automatable · Human impact</small></div>
-      <div class="decision"><div><b>Upgrade spring-beans on web-frontend</b><br><span>Active · Open · Automatable · High human impact → Immediate</span></div><div class="outcome-now">Immediate</div></div>
-    </div>
+  <div class="pt-panel" aria-label="Example patch queue">
+    <div class="pt-bar"><strong>Patch queue</strong><small>Sample data</small></div>
+    <div class="pt-strip" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="pt-row"><span>01</span><div><b>spring-beans</b><small>web-frontend</small></div><strong class="pt-tag pt-0">Immediate</strong></div>
+    <div class="pt-row"><span>02</span><div><b>libcurl</b><small>api-gateway</small></div><strong class="pt-tag pt-1">Out-of-cycle</strong></div>
+    <div class="pt-row"><span>03</span><div><b>requests</b><small>billing-worker</small></div><strong class="pt-tag pt-2">Scheduled</strong></div>
+    <div class="pt-row"><span>04</span><div><b>lodash</b><small>build-tools</small></div><strong class="pt-tag pt-3">Defer</strong></div>
+    <div class="pt-note"><b>Why spring-beans first?</b><br>Active exploitation on an internet-facing service with high human impact. Exploitation is automatable.</div>
   </div>
 </section>
-
-<section class="benchmark" aria-label="SSVC decision model">
-  <div class="benchmarkcopy">
-    <div class="eyebrow">CERT/CC SSVC · Deployer model</div>
-    <h2>Severity informs. Your environment decides.</h2>
-    <p>Four SSVC factors connect threat evidence to the impact on your system.</p>
+<div class="pt-band"><section class="pt-wrap">
+  <span class="pt-label">How it works</span>
+  <h2>From inventory to a patch plan</h2>
+  <div class="pt-steps">
+    <article><span>01</span><h3>Define the target</h3><p>Name the service and describe who can reach it. Flag unknown context for review.</p></article>
+    <article><span>02</span><h3>Bring your findings</h3><p>Import a repository or upload a scan or software bill of materials (SBOM). Run triage to connect findings with threat evidence.</p></article>
+    <article><span>03</span><h3>Review the queue</h3><p>Start with urgent fixes. Open the full report to check the evidence and explain the timing to the service owner.</p></article>
   </div>
-  <div class="outcomes">
-    <div class="outcome"><span class="factorcode">SSVC · E</span><strong>Exploitation</strong><span class="factorquestion">What are attackers doing?</span><small><b>Active</b> (CISA KEV) · <b>Public PoC</b> · <b>None</b></small></div>
-    <div class="outcome"><span class="factorcode">SSVC · EXP</span><strong>System exposure</strong><span class="factorquestion">How reachable is this system?</span><small><b>Open</b> · <b>Controlled</b> · <b>Small</b></small></div>
-    <div class="outcome"><span class="factorcode">SSVC · A</span><strong>Automatable</strong><span class="factorquestion">Can exploitation be automated?</span><small><b>Yes</b> · <b>No</b> · reviewed per vulnerability</small></div>
-    <div class="outcome"><span class="factorcode">SSVC · HI</span><strong>Human impact</strong><span class="factorquestion">What happens if exploitation succeeds?</span><small><b>Low</b> · <b>Medium</b> · <b>High</b> · <b>Very high</b>, from mission + safety</small></div>
-  </div>
+</section></div>
+<section class="pt-wrap pt-split">
+  <div><span class="pt-label">Inside a decision</span><h2>Why does this fix come first?</h2>
+  <p>Follow the spring-beans example through the four factors in the CERT/CC SSVC Deployer model. Expand each factor to see what the reviewer checks.</p>
+  <div class="pt-result"><strong class="pt-tag pt-0">Immediate</strong> Prioritize the web-frontend upgrade now.</div></div>
+  <div><details open><summary>Exploitation<span>Active</span></summary><p>Is the vulnerability being exploited in practice? In this example, active exploitation has been reported. A public proof of concept alone would be a different signal.</p></details>
+  <details><summary>System exposure<span>Open</span></summary><p>Who can reach the affected service? The web frontend accepts traffic from the public internet.</p></details>
+  <details><summary>Automatable<span>Yes</span></summary><p>Can exploitation be repeated at scale without a person intervening for each target? This example assumes the reviewer confirmed it can.</p></details>
+  <details><summary>Human impact<span>High</span></summary><p>What happens if the service is compromised? The assessment combines disruption to the mission with potential harm to people.</p></details></div>
 </section>
-
+<section class="pt-end"><div class="pt-wrap"><h2>Explore a sample report</h2><p>Run the offline demo with bundled data. No repository or API keys required.</p><div class="pt-actions"><button class="btn primary run-control" id="tour-demo">Run the offline demo →</button><a class="btn ghost" href="#workspace">Open workspace</a></div></div></section>
 </main>
 
 
@@ -1486,6 +1528,7 @@ document.getElementById("demo").onclick=launchDemo;
 document.getElementById("new-target").onclick=openTargetForm;
 document.getElementById("context-close").onclick=()=>document.getElementById("contextdialog").close();
 document.getElementById("landing-demo").onclick=launchDemo;
+document.getElementById("tour-demo").onclick=launchDemo;
 function showPage(focus=false){
   const workspace=window.location.hash==="#workspace";
   document.getElementById("home").hidden=workspace;
