@@ -39,7 +39,7 @@ def _decision_point_labels() -> dict[str, str]:
 _TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#060a13">
+<meta name="theme-color" content="#ffffff">
 <title>PatchTriage</title>
 <style>
   :root{
@@ -275,9 +275,9 @@ _TEMPLATE = r"""<!doctype html>
   :root{
   color-scheme:light;
   --bg:#ffffff;--s1:#ffffff;--s2:#f6f7fb;--line:#e2e4ec;--line2:#c6c9da;
-  --ink:#17172b;--mut:#50566d;--dim:#626880;--acc:#6236cf;--acc2:#6536dc;
+  --ink:#17172b;--mut:#50566d;--dim:#626880;--acc:#4338ca;--acc2:#4338ca;
   --glow:0 0 0 1px var(--acc);
-  --c-immediate:#c42b44;--c-outofcycle:#995400;--c-scheduled:#006eaa;--c-defer:#58637b;
+  --c-immediate:#c42b44;--c-outofcycle:#995400;--c-scheduled:#856000;--c-defer:#16704d;
   --void:var(--bg);--void2:var(--s1);--panel:var(--s1);--panel2:var(--s2);
   --muted:var(--mut);--paper:var(--bg);--dark:var(--ink);--glass:var(--s1);--surface:var(--s2);
   --hot:var(--ink);--amber:var(--mut);--blue:var(--acc2);--cyan:var(--acc);--accent:var(--acc);
@@ -446,9 +446,9 @@ _TEMPLATE = r"""<!doctype html>
 
   .btn:hover,.btn.ghost:hover,.btn.attach:hover,.btn.danger:hover,.sidebarfoot .btn:hover{background:var(--s2);border-color:var(--line2)}
 
-  /* Dashdark violet: white text meets 4.5:1 on #6536dc. */
+  /* Dashdark violet: white text meets 4.5:1 on #4338ca. */
   .btn.primary{background:var(--acc2);border-color:var(--acc2);color:#fff;border-radius:980px}
-  .btn.primary:hover{background:#5023bb;border-color:#5023bb}
+  .btn.primary:hover{background:#3730a3;border-color:#3730a3}
   .btn{transition:background-color 160ms ease,border-color 160ms ease,transform 160ms cubic-bezier(.23,1,.32,1)}
   .btn:active:not(:disabled){transform:scale(.97)}
   @media (prefers-reduced-motion:reduce){.btn:active:not(:disabled){transform:none}}
@@ -726,11 +726,18 @@ _TEMPLATE = r"""<!doctype html>
   :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
   #contextdialog,dialog{box-shadow:0 24px 80px #23184426;border-radius:16px}
   @media(max-width:700px){.workspace .sidebar{padding:10px}}
+</style>
+<style>
+  html[data-theme="dark"]{color-scheme:dark}
+  body .btn,body .btn.primary{border-radius:8px}
+  .topbar .topactions{flex-wrap:wrap}
+  #theme-toggle[aria-pressed="true"]{background:#303d60;color:#fff;border-color:#8299ef}
+  @media(max-width:600px){.topbar{height:auto;flex-wrap:wrap;padding:10px 12px}.topbar .topactions{gap:6px}}
 </style></head>
 <body>
 <header class="topbar">
   <a class="brand" href="#home" aria-label="PatchTriage home"><svg class="brandmark" viewBox="0 0 24 24" aria-hidden="true"><rect class="tile" width="24" height="24" rx="6.5"></rect><path class="bar first" d="M6.5 7.5H17.5"></path><path class="bar" d="M6.5 12H14.5"></path><path class="bar" d="M6.5 16.5H11.5"></path></svg><span class="wordmark">PatchTriage</span></a>
-  <div class="topactions"><a class="btn small ghost" id="home-link" href="#home" hidden>Home</a><a class="btn small ghost" id="workspace-link" href="#workspace">Open workspace →</a><button class="btn small run-control" id="demo">Run the offline demo</button></div>
+  <div class="topactions"><button type="button" class="btn small ghost" id="theme-toggle" aria-pressed="false">Dark mode</button><a class="btn small ghost" id="home-link" href="#home" hidden>Home</a><a class="btn small ghost" id="workspace-link" href="#workspace">Open workspace →</a><button class="btn small run-control" id="demo">Run the offline demo</button></div>
 </header>
 <main class="landing" id="home" aria-labelledby="home-title">
 <section class="hero">
@@ -878,6 +885,24 @@ _TEMPLATE = r"""<!doctype html>
 <dialog id="fleetdialog"><div class="dialogbody"><h3>Import an organization</h3><p>Every recently pushed public repository of the account becomes a target with its GitHub Dependency Graph SBOM attached — the same no-clone, no-execution path as a single repository import. Forks and archived repositories are skipped. Each target starts with the official conservative SSVC defaults; review its context before trusting the decision.</p><label class="fieldlabel">Organization or user URL<input type="text" id="fleet-url" placeholder="https://github.com/your-org"></label><label class="fieldlabel">Repository limit<input type="number" id="fleet-limit" min="1" value="10"></label><p class="importstatus" id="fleet-status" role="status" aria-live="polite"></p><div class="dialogactions"><button class="btn" id="fleet-cancel">Cancel</button><button class="btn primary" id="fleet-import">Import repositories</button></div></div></dialog>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>
+(() => {
+  const button = document.getElementById("theme-toggle");
+  const light = document.getElementById("console-theme");
+  const key = "patchtriage-theme";
+  function apply(dark) {
+    light.media = dark ? "not all" : "all";
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#090c12" : "#ffffff";
+    button.setAttribute("aria-pressed", String(dark));
+  }
+  let saved;
+  try { saved = localStorage.getItem(key); } catch {}
+  apply(saved === "dark");
+  button.addEventListener("click", () => {
+    apply(document.documentElement.dataset.theme !== "dark");
+    try { localStorage.setItem(key, document.documentElement.dataset.theme); } catch {}
+  });
+})();
 const SSVC_LABELS=__SSVC_LABELS__;
 const HUMAN_IMPACT=__HUMAN_IMPACT__;
 let CFG={backends:["rules"],has_ai:false,ai_provider:null};
