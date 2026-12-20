@@ -935,6 +935,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             if not body.get("name"):
                 return self._send_json({"error": "name is required"}, 400)
+            if not isinstance(body["name"], str):
+                return self._send_json({"error": "name must be text"}, 400)
             if len(tstore.load_targets(workspace)) >= MAX_TARGETS_PER_SESSION:
                 return self._send_json(
                     {"error": f"target limit reached ({MAX_TARGETS_PER_SESSION})"},
@@ -969,7 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"error": "owner_url is required"}, 400)
             try:
                 limit = int(body.get("limit") or MAX_FLEET_IMPORT_REPOS)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return self._send_json({"error": "limit must be a number"}, 400)
             limit = max(1, min(limit, MAX_FLEET_IMPORT_REPOS))
             context = {
@@ -1029,12 +1031,18 @@ class Handler(BaseHTTPRequestHandler):
             for item in inputs:
                 if not isinstance(item, dict):
                     return self._send_json({"error": "invalid SSVC input"}, 400)
-                key = str(item.get("finding_key") or "")
-                if not key or len(key) > 512:
+                key = item.get("finding_key")
+                if not isinstance(key, str) or not key or len(key) > 512:
                     return self._send_json({"error": "invalid finding key"}, 400)
                 values = {}
                 exploitation = item.get("exploitation", "auto")
                 automatable = item.get("automatable", "auto")
+                if not isinstance(exploitation, str):
+                    return self._send_json(
+                        {"error": "invalid Exploitation value"}, 400)
+                if not isinstance(automatable, str):
+                    return self._send_json(
+                        {"error": "invalid Automatable value"}, 400)
                 if exploitation != "auto":
                     if exploitation not in {"none", "public_poc", "active"}:
                         return self._send_json(
@@ -1165,6 +1173,10 @@ class Handler(BaseHTTPRequestHandler):
             target = tstore.get_target(m.group(1), workspace)
             if not target:
                 return self._send_json({"error": "no such target"}, 404)
+            if not target.get("source_file"):
+                return self._send_json(
+                    {"error": "no scan, SBOM, or repository evidence attached"},
+                    400)
             body = self._read_json()
             try:
                 backend = _validate_backend(str(body.get("backend", "rules")))

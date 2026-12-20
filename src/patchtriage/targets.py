@@ -79,16 +79,22 @@ def _validate_target_id(target_id: str) -> str:
 
 
 def _clean_name(value: str) -> str:
-    name = str(value or "").strip()
+    if value is not None and not isinstance(value, str):
+        raise ValueError("name must be text")
+    name = (value or "").strip()
     if not name:
         raise ValueError("name is required")
     if len(name) > 120:
         raise ValueError("name must be 120 characters or fewer")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ValueError("name must not contain control characters")
     return name
 
 
 def _clean_url(value: str) -> str:
-    url = str(value or "").strip()
+    if value is not None and not isinstance(value, str):
+        raise ValueError("url must be text")
+    url = (value or "").strip()
     if not url:
         return ""
     problem = web_url_problem(url)

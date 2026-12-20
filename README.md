@@ -16,9 +16,16 @@ to produce an action queue: **Immediate**, **Out-of-Cycle**, **Scheduled**, or
 > backends only explain; their claims are checked against the deterministic
 > result.
 
-**Demo video:** [youtu.be/UxSTwKSwf0U](https://youtu.be/UxSTwKSwf0U)
+![PatchTriage Web GUI: the offline demo's SSVC outcome breakdown and the flow from Exploitation, System Exposure, Automatable and Human Impact to each outcome](docs/demo.png)
 
-[![Watch the PatchTriage demo video on YouTube](https://img.youtube.com/vi/UxSTwKSwf0U/hqdefault.jpg)](https://youtu.be/UxSTwKSwf0U)
+<details>
+<summary>Decision path for a single finding</summary>
+
+![The SSVC Deployer decision path of CVE-2022-22965: Active, Open, Automatable, High human impact, Immediate](docs/demo-decision-path.png)
+
+</details>
+
+**Demo video:** [youtu.be/UxSTwKSwf0U](https://youtu.be/UxSTwKSwf0U)
 
 ## Quick start (Windows PowerShell)
 
