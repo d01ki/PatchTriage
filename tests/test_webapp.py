@@ -632,3 +632,14 @@ def test_synchronous_run_without_evidence_is_a_clear_400(server):
     status, body = _req("POST", f"{server}/api/targets/{target['id']}/run", {})
     assert status == 400
     assert body["error"] == "no scan, SBOM, or repository evidence attached"
+
+
+def test_structurally_invalid_sbom_upload_is_a_400(server):
+    _, target = _req("POST", f"{server}/api/targets", {"name": "sbom"})
+    document = {"bomFormat": "CycloneDX", "specVersion": "1.5",
+                "components": ["not-a-component"]}
+    status, body = _req(
+        "POST", f"{server}/api/targets/{target['id']}/source",
+        {"content": json.dumps(document), "filename": "bom.json"})
+    assert status == 400
+    assert "bom.components[0] must be an object" in body["error"]

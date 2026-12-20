@@ -185,7 +185,8 @@ def run(
     files: list[Path] = typer.Argument(
         ..., help="Scanner JSON (Trivy/Grype/OSV) or CycloneDX/SPDX SBOM "
                   "(SBOMs are resolved online via OSV.dev)"),
-    fmt: Optional[str] = typer.Option(None, help="Force format: trivy|grype|osv"),
+    fmt: Optional[str] = typer.Option(
+        None, help="Force format: trivy|grype|osv|cyclonedx|spdx"),
     assets: Optional[Path] = typer.Option(None, help="Asset inventory YAML (Layer 4)"),
     asset_id: Optional[str] = typer.Option(None, help="Override asset identifier"),
     criticality: str = typer.Option("unknown", help="Asset criticality override"),
@@ -273,14 +274,72 @@ def run(
                          safety_impact=ssvc_safety_impact,
                          publicly_exposed=publicly_exposed,
                          bod2604_applicability=bod2604)
-    result = _pipeline(
-        files, fmt, override, assets, not no_nvd, nvd_api_key, triage, model,
-        limit, escalation_model=escalation_model, jobs=jobs, batch=batch,
-        vendor_sources=None if no_vendor_advisories else vendor_sources,
-        github_token=github_token or os.environ.get("GH_TOKEN"),
-        ai_provider=provider, ai_base_url=ai_base_url,
-        use_vulnrichment=not no_vulnrichment)
+    _check_input_files(files, fmt)
+    try:
+        result = _pipeline(
+            files, fmt, override, assets, not no_nvd, nvd_api_key, triage,
+            model, limit, escalation_model=escalation_model, jobs=jobs,
+            batch=batch,
+            vendor_sources=None if no_vendor_advisories else vendor_sources,
+            github_token=github_token or os.environ.get("GH_TOKEN"),
+            ai_provider=provider, ai_base_url=ai_base_url,
+            use_vulnrichment=not no_vulnrichment)
+    except ValueError as exc:  # unusable evidence, reported by the loader
+        console.print(f"[red]error:[/red] {escape(str(exc))}")
+        raise typer.Exit(1) from None
     _emit(result, output, html)
+
+
+_INPUT_FORMATS = ("trivy", "grype", "osv", "cyclonedx", "spdx")
+
+
+def _check_input_files(files: list[Path], fmt: Optional[str]) -> None:
+    """Report unusable evidence files in one line each, before any network.
+
+    A missing file, invalid JSON or an unrecognized document used to end the
+    run in a Python traceback; the operator only needs to know which file and
+    why.
+    """
+    from .ingest.parsers import (ScannerFormatError, sniff_format,
+                                 validate_scanner_document)
+    from .ingest.sbom import is_sbom
+
+    if fmt is not None and fmt not in _INPUT_FORMATS:
+        console.print(f"[red]error:[/red] --fmt must be one of "
+                      f"{', '.join(_INPUT_FORMATS)}")
+        raise typer.Exit(2)
+    problems = []
+    for path in files:
+        label = escape(str(path))
+        if not path.is_file():
+            problems.append(f"{label}: no such file")
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            problems.append(f"{label}: not UTF-8 text")
+            continue
+        except json.JSONDecodeError as exc:
+            problems.append(f"{label}: invalid JSON ({escape(str(exc))})")
+            continue
+        except OSError as exc:
+            problems.append(f"{label}: {escape(exc.strerror or str(exc))}")
+            continue
+        kind = fmt or is_sbom(data) or sniff_format(data)
+        if not kind:
+            problems.append(
+                f"{label}: not Trivy/Grype/OSV scanner JSON or a "
+                f"CycloneDX/SPDX SBOM (use --fmt to force a format)")
+            continue
+        try:
+            validate_scanner_document(kind, data)
+        except ScannerFormatError as exc:
+            problems.append(f"{label}: invalid {kind} document: "
+                            f"{escape(str(exc))}")
+    if problems:
+        for problem in problems:
+            console.print(f"[red]error:[/red] {problem}")
+        raise typer.Exit(1)
 
 
 def _prompt_existing_path(
