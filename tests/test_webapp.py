@@ -583,3 +583,52 @@ def test_clearing_an_override_also_removes_its_legacy_key(server):
          "automatable": "auto"}]})
     assert status == 200
     assert cleared["overrides"] == 0
+
+
+def test_target_name_must_be_text_without_control_characters(server):
+    for name in (123, ["a"], {"x": 1}):
+        status, body = _req("POST", f"{server}/api/targets", {"name": name})
+        assert status == 400, name
+        assert "text" in body["error"]
+    status, body = _req("POST", f"{server}/api/targets",
+                        {"name": "line\nbreak"})
+    assert status == 400
+    assert "control characters" in body["error"]
+    status, body = _req("POST", f"{server}/api/targets",
+                        {"name": "ok", "url": 5})
+    assert status == 400
+
+
+def test_malformed_ssvc_inputs_are_a_400_not_a_500(server):
+    _, target = _req("POST", f"{server}/api/targets", {"name": "svc"})
+    url = f"{server}/api/targets/{target['id']}/ssvc-inputs"
+    for item in (
+        {"finding_key": "k", "exploitation": ["active"]},
+        {"finding_key": "k", "automatable": {"yes": True}},
+        {"finding_key": {"k": 1}},
+        {"finding_key": 7},
+    ):
+        status, body = _req("POST", url, {"inputs": [item]})
+        assert status == 400, item
+        assert "error" in body
+
+
+def test_fleet_import_rejects_an_infinite_limit(server):
+    req = urllib.request.Request(
+        f"{server}/api/fleet/import",
+        data=b'{"owner_url": "https://github.com/example", "limit": 1e400}',
+        method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            status, body = response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        status, body = error.code, json.loads(error.read())
+    assert status == 400
+    assert body["error"] == "limit must be a number"
+
+
+def test_synchronous_run_without_evidence_is_a_clear_400(server):
+    _, target = _req("POST", f"{server}/api/targets", {"name": "bare"})
+    status, body = _req("POST", f"{server}/api/targets/{target['id']}/run", {})
+    assert status == 400
+    assert body["error"] == "no scan, SBOM, or repository evidence attached"

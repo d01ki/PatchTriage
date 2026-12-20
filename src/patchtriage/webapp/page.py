@@ -39,7 +39,7 @@ def _decision_point_labels() -> dict[str, str]:
 _TEMPLATE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#060a13">
+<meta name="theme-color" content="#ffffff">
 <title>PatchTriage</title>
 <style>
   :root{
@@ -781,7 +781,7 @@ _TEMPLATE = r"""<!doctype html>
       <div class="targetlist" id="targetlist" aria-label="Registered targets"></div>
       <section class="kpis" aria-label="Workspace totals">
   <div class="kpi"><div class="value" id="k-targets">0</div><div class="label">Targets</div></div>
-  <div class="kpi"><div class="value" id="k-kev">0</div><div class="label">known exploited</div></div>
+  <div class="kpi"><div class="value" id="k-kev">0</div><div class="label">Known exploited</div></div>
   <div class="kpi"><div class="value" id="k-immediate">0</div><div class="label">Immediate decisions</div></div>
   <div class="kpi"><div class="value" id="k-audit">—</div><div class="label">Decisions verified</div></div>
   <div class="kpi" title="Share of Exploitation and Automatable values taken from a published or analyst-confirmed source instead of a conservative assumption."><div class="value" id="k-authoritative">—</div><div class="label">Inputs from authority</div></div>
@@ -900,7 +900,7 @@ async function api(method,path,body){
   finally{clearTimeout(timer);}
 }
 
-function esc(value){return String(value==null?"":value).replace(/[&<>"]/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));}
+function esc(value){return String(value==null?"":value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
 function notify(message,error=false){
   const el=document.getElementById("toast");el.textContent=message;el.className="toast show"+(error?" error":"");
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.className="toast",3600);
@@ -976,7 +976,7 @@ function renderTargets(){
   if(!TARGETS.length){list.innerHTML='<div class="hint">Your systems will appear here.</div>';return;}
   list.innerHTML=TARGETS.map(target=>{
     const status=STATUS.get(target.id),result=RESULTS.get(target.id);
-    const label=status?({queued:"Waiting to run",running:"Assessing…",reconnecting:"Reconnecting…",disconnected:"Connection interrupted",failed:"Assessment failed"}[status.state]||status.state):result?`${result.total} findings · ${result.top_ssvc_decision||"No findings"}`:target.source_file?"Ready to run":"Add evidence to continue";
+    const label=status?({queued:"Waiting to run",running:"Assessing…",reconnecting:"Reconnecting…",disconnected:"Connection interrupted",interrupted:"Run status unavailable",failed:"Assessment failed"}[status.state]||status.state):result?`${result.total} findings · ${result.top_ssvc_decision||"No findings"}`:target.source_file?"Ready to run":"Add evidence to continue";
     return `<article class="target ${target.id===selectedTarget?"selected":""}" data-id="${esc(target.id)}"><button class="targetselect" data-action="select" aria-pressed="${target.id===selectedTarget}"><span class="targetname">${esc(target.name)}</span><span class="targetmeta">${esc(target.demo?"Bundled offline evidence":target.source_name||"No evidence attached")}</span><span class="targetstate ${status?.state==="failed"?"failed":""}">${esc(label)}</span></button></article>`;
   }).join("");
   setBusy();
@@ -1476,8 +1476,9 @@ async function saveSsvcInputs(card){
   const id=card.dataset.result;
   const inputs=[...card.querySelectorAll(".ssvcinputtable tbody tr")].map(row=>{const exploitation=row.querySelector('[data-field="exploitation"]').value,automatable=row.querySelector('[data-field="automatable"]').value;return {finding_key:row.dataset.key,exploitation,automatable,changed:exploitation!==row.dataset.exploitation||automatable!==row.dataset.automatable};}).filter(item=>item.changed).map(({changed,...item})=>item);
   if(!inputs.length){notify("No SSVC input changes to save.");return;}
-  try{setBusy(true);await api("POST",`/api/targets/${id}/ssvc-inputs`,{inputs});notify("SSVC inputs saved. Re-running the decision…");await runTargets([id]);}
-  catch(error){notify(error.message,true);setBusy(false);}
+  const save=card.querySelector(".save-ssvc-inputs");if(save?.disabled)return;if(save)save.disabled=true;
+  try{await api("POST",`/api/targets/${id}/ssvc-inputs`,{inputs});notify("SSVC inputs saved. Re-running the decision…");await runTargets([id]);}
+  catch(error){notify(error.message,true);if(save?.isConnected)save.disabled=false;}
 }
 document.getElementById("results").addEventListener("change",event=>{
   const select=event.target.closest(".treeselect");if(!select)return;
@@ -1573,7 +1574,7 @@ document.getElementById("add").onclick=async()=>{
   try{
     const wasEditing=editingTarget;let created=null;if(editingTarget){await api("POST",`/api/targets/${editingTarget}/context`,contextPayload());RESULTS.delete(editingTarget);STATUS.delete(editingTarget);}else{created=await api("POST","/api/targets",{name,url:document.getElementById("f-url").value.trim(),...contextPayload()});}
     resetForm();document.getElementById("contextdialog").close();await loadTargets();if(created)selectedTarget=created.id;rememberSelection();renderResults();
-    if(created){const card=document.querySelector(`.target[data-id="${created.id}"]`);if(card){card.scrollIntoView({behavior:"smooth",block:"center"});const next=card.querySelector('[data-action="import"]');if(next)next.focus({preventScroll:true});}}
+    if(created){const card=document.querySelector(`#results [data-id="${created.id}"]`);if(card){card.scrollIntoView({behavior:"smooth",block:"center"});const next=card.querySelector('[data-action="import"]');if(next)next.focus({preventScroll:true});}}
     notify(wasEditing?"SSVC context saved. Run the target again to apply it.":"Target added. Next: upload its SBOM, or import a repository.");
   }catch(error){notify(error.message,true);}
   finally{save.disabled=false;}
