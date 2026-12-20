@@ -29,7 +29,8 @@ import httpx
 from ..models import (Asset, Package, RawFinding, Severity,
                       normalize_ecosystem, parse_purl)
 from . import versions
-from .parsers import _prefer_cve, osv_affects, select_osv_fixed_version
+from .parsers import (ScannerFormatError, _prefer_cve, osv_affects,
+                      select_osv_fixed_version)
 from .versions import is_concrete
 
 OSV_QUERYBATCH_URL = "https://api.osv.dev/v1/querybatch"
@@ -144,11 +145,41 @@ def is_sbom(data: dict) -> str | None:
     return None
 
 
+class SbomFormatError(ScannerFormatError):
+    """The SBOM does not have the structure its format requires."""
+
+
+def _text(value: Any) -> str:
+    """A scalar SBOM field as text; null or a nested value is empty.
+
+    Some generators write a numeric version (``"version": 1.2``); that is
+    still the version. An object or array in a text field is not.
+    """
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return ""
+
+
+def _sbom_list(data: dict, key: str, where: str) -> list:
+    """A JSON array the SBOM format requires; absent or null is empty."""
+    value = data.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise SbomFormatError(f"{where}.{key} must be an array")
+    return value
+
+
 def _purl_from_spdx_pkg(pkg: dict) -> str:
-    for ref in pkg.get("externalRefs", []) or []:
+    refs = pkg.get("externalRefs")
+    for ref in refs if isinstance(refs, list) else []:
+        if not isinstance(ref, dict):
+            continue
         if ref.get("referenceType") == "purl" or \
                 ref.get("referenceCategory") in ("PACKAGE-MANAGER", "PACKAGE_MANAGER"):
-            loc = ref.get("referenceLocator", "")
+            loc = _text(ref.get("referenceLocator"))
             if loc.startswith("pkg:"):
                 return loc
     return ""
@@ -157,19 +188,23 @@ def _purl_from_spdx_pkg(pkg: dict) -> str:
 def _components_cyclonedx(data: dict) -> list[Package]:
     out: list[Package] = []
 
-    def walk(comps):
-        for c in comps or []:
-            name = c.get("name", "")
+    def walk(parent: dict, where: str) -> None:
+        for index, c in enumerate(_sbom_list(parent, "components", where)):
+            path = f"{where}.components[{index}]"
+            if not isinstance(c, dict):
+                raise SbomFormatError(f"{path} must be an object")
+            name = _text(c.get("name"))
             if name:
+                purl = _text(c.get("purl"))
                 out.append(Package(
                     name=name,
-                    version=c.get("version", ""),
-                    purl=c.get("purl", ""),
-                    ecosystem=parse_purl(c.get("purl", ""))[0],
+                    version=_text(c.get("version")),
+                    purl=purl,
+                    ecosystem=parse_purl(purl)[0],
                 ))
-            walk(c.get("components"))  # CycloneDX allows nested components
+            walk(c, path)  # CycloneDX allows nested components
 
-    walk(data.get("components"))
+    walk(data, "bom")
     return out
 
 
@@ -177,24 +212,32 @@ def _components_spdx(data: dict) -> list[Package]:
     # The package the document DESCRIBES is the SBOM's subject. GitHub
     # records the repository itself that way at a branch ("main"), which is
     # not a dependency and not a version OSV can check.
-    described = set(data.get("documentDescribes") or []) | {
+    describes = data.get("documentDescribes")
+    if isinstance(describes, str):
+        describes = [describes]
+    described = {
+        item for item in (describes if isinstance(describes, list) else [])
+        if isinstance(item, str)
+    } | {
         r.get("relatedSpdxElement")
         for r in data.get("relationships") or []
         if isinstance(r, dict) and r.get("relationshipType") == "DESCRIBES"
         and r.get("spdxElementId") == data.get("SPDXID", "SPDXRef-DOCUMENT")
     }
     out: list[Package] = []
-    for p in data.get("packages", []) or []:
-        name = p.get("name", "")
+    for index, p in enumerate(_sbom_list(data, "packages", "document")):
+        if not isinstance(p, dict):
+            raise SbomFormatError(f"document.packages[{index}] must be an object")
+        name = _text(p.get("name"))
         if not name:
             continue
-        if (p.get("SPDXID") in described
-                and not is_concrete(p.get("versionInfo", ""))):
+        version = _text(p.get("versionInfo"))
+        if p.get("SPDXID") in described and not is_concrete(version):
             continue
         purl = _purl_from_spdx_pkg(p)
         out.append(Package(
             name=name,
-            version=p.get("versionInfo", ""),
+            version=version,
             purl=purl,
             ecosystem=parse_purl(purl)[0],
         ))
@@ -207,7 +250,7 @@ def parse_sbom_components(data: dict) -> list[Package]:
         return _components_cyclonedx(data)
     if kind == "spdx":
         return _components_spdx(data)
-    raise ValueError("not a recognized CycloneDX or SPDX SBOM")
+    raise SbomFormatError("not a recognized CycloneDX or SPDX SBOM")
 
 
 # --------------------------------------------------------------- OSV mapping

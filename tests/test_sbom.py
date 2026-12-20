@@ -5,6 +5,7 @@ OSV vulnerability record onto a RawFinding.
 """
 
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -697,3 +698,50 @@ def test_withdrawn_osv_scanner_records_are_counted_and_explained(tmp_path):
     message = result_message([], [], False, "provider_reported",
                              result.coverage)
     assert "1 matching advisory record(s) had been withdrawn" in message
+
+
+@pytest.mark.parametrize("document, message", [
+    ({"bomFormat": "CycloneDX", "specVersion": "1.5", "components": ["x"]},
+     "bom.components[0] must be an object"),
+    ({"bomFormat": "CycloneDX", "specVersion": "1.5",
+      "components": [{"name": "a", "components": {"b": 1}}]},
+     "bom.components[0].components must be an array"),
+    ({"spdxVersion": "SPDX-2.3", "packages": {"a": 1}},
+     "document.packages must be an array"),
+    ({"spdxVersion": "SPDX-2.3", "packages": ["x"]},
+     "document.packages[0] must be an object"),
+])
+def test_malformed_sbom_structure_is_a_clear_format_error(document, message):
+    from patchtriage.ingest.parsers import (ScannerFormatError,
+                                            validate_scanner_document)
+    from patchtriage.ingest.sbom import is_sbom, parse_sbom_components
+
+    with pytest.raises(ScannerFormatError, match=re.escape(message)):
+        parse_sbom_components(document)
+    with pytest.raises(ScannerFormatError, match=re.escape(message)):
+        validate_scanner_document(is_sbom(document), document)
+
+
+def test_sbom_scalar_variants_are_read_not_crashed_on():
+    from patchtriage.ingest.sbom import parse_sbom_components
+
+    cdx = parse_sbom_components({
+        "bomFormat": "CycloneDX", "specVersion": "1.5",
+        "components": [
+            {"name": "a", "version": 1.2, "purl": None},
+            {"name": None, "version": "1"},
+        ]})
+    assert [(c.name, c.version, c.purl) for c in cdx] == [("a", "1.2", "")]
+    spdx = parse_sbom_components({
+        "spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT",
+        "documentDescribes": "SPDXRef-root",
+        "packages": [
+            {"SPDXID": "SPDXRef-root", "name": "repo", "versionInfo": "main"},
+            {"name": "lodash", "versionInfo": "4.17.20",
+             "externalRefs": ["junk", {"referenceType": "purl",
+                                       "referenceLocator": None},
+                              {"referenceType": "purl",
+                               "referenceLocator": "pkg:npm/lodash@4.17.20"}]},
+        ]})
+    assert [(p.name, p.purl) for p in spdx] == [
+        ("lodash", "pkg:npm/lodash@4.17.20")]

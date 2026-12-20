@@ -542,10 +542,14 @@ def _parse_scanner(fmt: str, data: Any,
 def validate_scanner_document(fmt: str, data: Any) -> None:
     """Raise :class:`ScannerFormatError` if a scanner document is unusable.
 
-    SBOM formats are validated by their own loader, so they pass through.
+    SBOMs are checked for structure only; their vulnerabilities are resolved
+    online when the run starts.
     """
     if fmt in PARSERS:
         _parse_scanner(fmt, data, None)
+    elif fmt in {"cyclonedx", "spdx"}:
+        from .sbom import parse_sbom_components  # sbom imports this module
+        parse_sbom_components(data)
 
 
 def load_file_with_metadata(path: str | Path, fmt: str | None = None,
@@ -573,7 +577,7 @@ def load_file_with_metadata(path: str | Path, fmt: str | None = None,
         raise ValueError(
             f"Unrecognized format for {path}. Expected Trivy/Grype/OSV "
             f"scanner JSON (one of {sorted(PARSERS)}) or a CycloneDX/SPDX "
-            f"SBOM. Pass fmt= to force a scanner format.")
+            f"SBOM. Force a scanner format with --fmt.")
     findings, errors = _parse_scanner(fmt, data, asset)
     withdrawn = _withdrawn_osv_ids(data) if fmt == "osv" else set()
     shown = errors[:MAX_REPORTED_ROW_ERRORS]

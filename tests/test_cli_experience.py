@@ -55,7 +55,8 @@ def test_run_passes_bod2604_inputs_separately_from_ssvc(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_emit", lambda *args, **kwargs: None)
     monkeypatch.setenv("PATCHTRIAGE_CONFIG_DIR", str(tmp_path))
     scan = tmp_path / "scan.json"
-    scan.write_text("{}", encoding="utf-8")
+    scan.write_text('{"SchemaVersion": 2, "ArtifactName": "app", "Results": []}',
+                    encoding="utf-8")
     result = CliRunner().invoke(cli.app, [
         "run", str(scan), "--bod2604", "voluntary",
         "--publicly-exposed", "yes",
@@ -231,3 +232,34 @@ def test_permission_error_in_docker_names_the_host_fix(tmp_path, monkeypatch,
         cli._write_report(tmp_path / "r.html", "x")
     out = capsys.readouterr().out
     assert '  sudo chown -R "$(id -u):$(id -g)" out\n' in out
+
+
+@pytest.mark.parametrize("content, expected", [
+    (None, "no such file"),
+    ("{not json", "invalid JSON"),
+    ('{"hello": "world"}', "not Trivy/Grype/OSV scanner JSON"),
+    ('{"bomFormat": "CycloneDX", "specVersion": "1.5", "components": ["x"]}',
+     "bom.components[0] must be an object"),
+])
+def test_run_reports_unusable_evidence_without_a_traceback(
+        tmp_path, monkeypatch, content, expected):
+    def no_pipeline(*args, **kwargs):  # pragma: no cover - must not run
+        raise AssertionError("the pipeline ran on unusable evidence")
+
+    monkeypatch.setattr(cli, "_pipeline", no_pipeline)
+    evidence = tmp_path / "evidence.json"
+    if content is not None:
+        evidence.write_text(content, encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["run", str(evidence), "--no-nvd"])
+    assert result.exit_code == 1
+    assert expected in " ".join(result.output.split())
+    assert "Traceback" not in result.output
+
+
+def test_run_rejects_an_unknown_forced_format(tmp_path):
+    evidence = tmp_path / "evidence.json"
+    evidence.write_text("{}", encoding="utf-8")
+    result = CliRunner().invoke(
+        cli.app, ["run", str(evidence), "--fmt", "nessus"])
+    assert result.exit_code == 2
+    assert "--fmt must be one of" in result.output

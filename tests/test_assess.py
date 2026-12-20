@@ -89,7 +89,9 @@ def test_cli_reports_partial_sbom_coverage_instead_of_aborting(
         lambda path, fmt=None, asset=None, progress=None:
             LoadResult([], dict(coverage)))
     sbom = tmp_path / "sbom.json"
-    sbom.write_text("{}", encoding="utf-8")
+    sbom.write_text(json.dumps({
+        "bomFormat": "CycloneDX", "specVersion": "1.5", "components": []}),
+        encoding="utf-8")
     report = tmp_path / "report.json"
 
     result = CliRunner().invoke(

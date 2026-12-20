@@ -1356,10 +1356,16 @@ function renderResults(){
   updateKpis();renderTargets();if(!booting)refreshFleet();setBusy();
 }
 
+// The fleet summary only changes with the targets or their committed
+// results, so a tab switch or a filter click does not refetch it.
+let fleetKey="";
 async function refreshFleet(){
   const bar=document.getElementById("fleetbar");
+  const key=JSON.stringify([TARGETS.map(t=>[t.id,t.input_revision,t.source_sha256]),[...RESULTS.values()].map(r=>[r.target_id,r.run_generation])]);
+  if(key===fleetKey)return;fleetKey=key;
   try{
     const fleet=await api("GET","/api/fleet/summary");
+    if(key!==fleetKey)return;  // a newer refresh owns the bar
     if((fleet.targets_assessed||0)<2){bar.hidden=true;return;}
     const o=fleet.outcomes||{};
     const queue=(fleet.queue||[]).slice(0,3).map(entry=>`<div class="hint">&#8227; <b>${esc(entry.outcome_label||"")}</b> — ${esc(entry.target_name||"")}: ${esc(entry.summary||"")}${entry.kev_count?` <span style="color:var(--c-immediate);font-weight:700">KEV×${entry.kev_count}</span>`:""}</div>`).join("");
@@ -1367,7 +1373,7 @@ async function refreshFleet(){
       `<span style="color:var(--c-immediate);font-weight:700">${o.immediate||0} Immediate</span> · <span style="color:var(--c-outofcycle);font-weight:650">${o.out_of_cycle||0} Out-of-Cycle</span> · ${o.scheduled||0} Scheduled · ${o.defer||0} Defer · ${fleet.kev_total||0} on KEV`+
       `${fleet.coverage_incomplete_targets?` · <span style="color:var(--c-outofcycle)">${fleet.coverage_incomplete_targets} with bounded coverage</span>`:""}${queue?`<div style="margin-top:6px">${queue}</div>`:""}`;
     bar.hidden=false;
-  }catch(error){bar.hidden=true;}
+  }catch(error){if(key===fleetKey){bar.hidden=true;fleetKey="";}}
 }
 async function launchDemo(){
   const button=document.getElementById("demo");if(button.disabled)return;
