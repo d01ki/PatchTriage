@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir --prefix=/install ".[ai]"
 # Pin the static repository scanner used only by the opt-in local importer.
 # Source scanning reads manifests/lockfiles; PatchTriage never invokes the
 # scanner's remediation command or a package manager on untrusted content.
-FROM ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde AS osv-scanner
+FROM ghcr.io/google/osv-scanner:v2.8.1@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 AS osv-scanner
 
 FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928
 LABEL org.opencontainers.image.title="PatchTriage" \
