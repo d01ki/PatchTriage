@@ -1,0 +1,152 @@
+"""Local intelligence store. No model calls or workspace data in the global feed."""
+import hashlib
+import json
+import os
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from contextlib import contextmanager
+
+import httpx
+
+UTC = timezone.utc
+JST = timezone(timedelta(hours=9))
+CVE = re.compile(r"CVE-\d{4}-\d{4,}")
+KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+
+def dump(data):
+    return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def digest(data):
+    return hashlib.sha256(dump(data).encode()).hexdigest()
+
+
+@contextmanager
+def db(path):
+    con = sqlite3.connect(path, timeout=15)
+    con.row_factory = sqlite3.Row
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
+
+
+def initialize(path):
+    with db(path) as c:
+        c.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS runs(source TEXT PRIMARY KEY, attempt TEXT, success TEXT,
+          state TEXT, count INTEGER);
+        CREATE TABLE IF NOT EXISTS evidence(source TEXT, cve TEXT, hash TEXT, body TEXT,
+          seen TEXT, current INTEGER, PRIMARY KEY(source,cve,hash));
+        CREATE INDEX IF NOT EXISTS lookup ON evidence(cve,current);
+        CREATE UNIQUE INDEX IF NOT EXISTS live ON evidence(source,cve) WHERE current=1;
+        CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,cve TEXT,source TEXT,
+          old TEXT,new TEXT,at TEXT);
+        PRAGMA user_version=1;
+        """)
+
+
+def get(url, **kw):
+    res = httpx.get(url, timeout=20, **kw)
+    res.raise_for_status()
+    return res.json()
+
+
+def kev(fetch, since, now):
+    data = fetch(KEV)
+    rows = {}
+    for item in data["vulnerabilities"]:
+        key = item["cveID"]
+        datetime.strptime(item["dateAdded"], "%Y-%m-%d")
+        rows[key] = dict(product=item["product"], vendor=item["vendorProject"],
+                         description=item["shortDescription"], added=item["dateAdded"],
+                         title=item["vulnerabilityName"], url=KEV)
+    if not rows or len(rows) != data["count"]:
+        raise ValueError("incomplete catalog")
+    return rows
+
+
+def nvd(fetch, since, now):
+    start = since - timedelta(minutes=5) if since else now - timedelta(days=30)
+    key = os.getenv("NVD_API_KEY")
+    rows = {}
+    while start < now:
+        end = min(now, start + timedelta(days=119))
+        offset = 0
+        total = None
+        while True:
+            data = fetch(NVD, headers={"apiKey": key} if key else {}, params={
+                "lastModStartDate": start.isoformat(timespec="milliseconds"),
+                "lastModEndDate": end.isoformat(timespec="milliseconds"), "startIndex": offset})
+            if total is None:
+                total = data["totalResults"]
+            if data["startIndex"] != offset or total != data["totalResults"]:
+                raise ValueError("unstable page")
+            for row in data["vulnerabilities"]:
+                v = row["cve"]
+                refs = [r["url"] for r in v.get("references", []) if "Exploit" in r.get("tags", [])]
+                scores = [m["cvssData"]["baseScore"] for k in ("cvssMetricV40", "cvssMetricV31",
+                          "cvssMetricV30", "cvssMetricV2") for m in v.get("metrics", {}).get(k, [])]
+                rows[v["id"]] = dict(description=next((d["value"] for d in v.get("descriptions", [])
+                                     if d["lang"] == "en"), ""), published=v["published"],
+                                     status=v.get("vulnStatus"), cvss=next(iter(scores), None),
+                                     poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
+            offset += len(data["vulnerabilities"])
+            if offset == total:
+                break
+            if not data["vulnerabilities"] or offset > total:
+                raise ValueError("missing page")
+        start = end
+    return rows
+
+
+def sync(path, source, loader, fetch=get, now=None):
+    now = now or datetime.now(UTC)
+    stamp = now.isoformat()
+    with db(path) as c:
+        last = c.execute("SELECT success FROM runs WHERE source=?", (source,)).fetchone()
+    try:
+        rows = loader(fetch, datetime.fromisoformat(last[0]) if last and last[0] else None, now)
+        with db(path) as c:
+            c.execute("BEGIN IMMEDIATE")
+            old = dict(c.execute("SELECT cve,hash FROM evidence WHERE current=1 AND source=?", (source,)))
+            missing = old.keys() - rows.keys() if source in ("kev", "x") else set()
+            if source == "kev" and len(missing) > max(1, len(old) * .05):
+                raise ValueError("catalog shrink")
+            for key in rows.keys() | missing:
+                if not CVE.fullmatch(key):
+                    raise ValueError("bad identifier")
+                value = rows.get(key)
+                h = digest(value) if value else None
+                if h == old.get(key):
+                    continue
+                c.execute("UPDATE evidence SET current=0 WHERE source=? AND cve=? AND current=1",
+                          (source, key))
+                if h:
+                    c.execute("INSERT INTO evidence VALUES(?,?,?,?,?,1) ON CONFLICT(source,cve,hash) "
+                              "DO UPDATE SET current=1", (source, key, h, dump(value), stamp))
+                c.execute("INSERT INTO changes(cve,source,old,new,at) VALUES(?,?,?,?,?)",
+                          (key, source, old.get(key), h, stamp))
+            c.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",
+                      (source, stamp, stamp, "ok", len(rows)))
+        return True
+    except Exception as exc:
+        status = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            status = "HTTP " + str(exc.response.status_code)
+        with db(path) as c:
+            c.execute("INSERT INTO runs VALUES(?,?,NULL,?,0) ON CONFLICT(source) DO UPDATE "
+                      "SET attempt=excluded.attempt,state=excluded.state", (source, stamp, status))
+        return False
+
+
+def read(path, key):
+    with db(path) as c:
+        return {r["source"]: dict(json.loads(r["body"]), evidence_id=r["hash"])
+                for r in c.execute("SELECT * FROM evidence WHERE current=1 AND cve=?", (key,))}
