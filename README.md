@@ -10,22 +10,24 @@ decisions. It deduplicates findings, adds exploitation and vendor evidence, and
 applies the deterministic
 [CERT/CC SSVC Deployer model](https://certcc.github.io/SSVC/howto/deployer_tree/)
 to produce an action queue: **Immediate**, **Out-of-Cycle**, **Scheduled**, or
-**Defer**.
+**Defer**. The local console also collects public intelligence (CISA KEV, NVD,
+EPSS and more) in the background and reassesses your findings when the evidence
+changes.
 
 > AI never chooses the SSVC outcome and never invents a score. Optional AI
 > explanations are checked against the deterministic result. Monitor agents
 > can also suggest evidence for separate analyst review.
 
-![PatchTriage Web GUI: the offline demo in Assets, with the SSVC outcome breakdown and the decision path from Exploitation, System Exposure, Automatable and Human Impact to Immediate](docs/demo.png)
+![PatchTriage Overview: new CVEs, KEV additions, public PoCs and X trends, the vulnerability activity chart, SSVC decisions for monitored assets, and the priority queue](docs/demo.png)
+
+*Overview with sample data. Your own console shows the feeds and assets it has collected.*
 
 <details>
 <summary>Decision path for a single finding</summary>
 
-![The SSVC Deployer decision path of CVE-2022-22965: Active, Open, Automatable, High human impact, Immediate](docs/demo-decision-path.png)
+![Assets with the bundled offline demo: the SSVC Deployer decision path of CVE-2022-22965: Active, Open, Automatable, High human impact, Immediate](docs/demo-decision-path.png)
 
 </details>
-
-**Demo video:** [youtu.be/UxSTwKSwf0U](https://youtu.be/UxSTwKSwf0U)
 
 ## Quick start (Windows PowerShell)
 
@@ -49,7 +51,7 @@ docker compose build
 
 | | Command | Best for |
 |---|---|---|
-| A | `docker compose up -d gui` → open <http://localhost:8765> | Repository URL, file picker, reviewing results |
+| A | `docker compose up -d gui` → open <http://localhost:8765> | Dashboard, continuous monitoring, repository URL or SBOM import |
 | B | `docker compose run --rm start` | Guided run in the terminal |
 | C | `docker compose run --rm demo` | Offline demo, no network or keys |
 
@@ -64,13 +66,33 @@ Invoke-Item .\out\demo_report.html   # C: demo
 
 ### A. Web GUI
 
-Open **Overview** for new CVEs, KEV additions, public PoCs, your SSVC results and the priority queue. Select **Assets** in the sidebar to add a target and run triage. **Triage** lists every monitored finding; select one to see the decision rationale, its evidence and the review form. No login is required. AI and X are disabled by default. X requires an explicit per-post rate and daily USD limit. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
+No login is required, and the console is reachable only from your computer.
 
-1. Select **+ Add target**, name the system, and answer the SSVC context you
-   know (unknown is fine; it is flagged for confirmation).
+1. Select **Assets** in the sidebar, then **Add target**. Name the system and
+   answer the SSVC context you know (unknown is fine; it is flagged for
+   confirmation).
 2. Select **Import repository** and paste an HTTPS repository URL, or
-   **Upload SBOM** to pick a scan/SBOM file.
+   **Upload SBOM** to pick a scan/SBOM file. You can also drop the file there.
 3. Select **Run triage**, then **Open full report**.
+
+To look around first, select **Run the offline demo** in **Assets**.
+
+| Page | What it shows |
+|---|---|
+| Overview | New CVEs, KEV additions, public PoCs, your SSVC results and the priority queue |
+| Intelligence | Every collected CVE, searchable without an SBOM |
+| Assets | Targets, evidence upload, triage results and reports |
+| Triage | Monitored findings; select one for its decision rationale, evidence, review form and history |
+| Agent Activity | Requests made by the optional AI agents |
+| Settings | Collector status and connection tests |
+
+Collectors start with the GUI and need Internet access; the first NVD
+synchronization can take several minutes. A dash means not collected yet, `0`
+means collected with no match. AI and X are off by default, and X also requires
+a per-post rate and a daily USD limit. Set `PATCHTRIAGE_MONITOR=0` before
+starting to use the GUI without monitoring. See
+[continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings
+and limitations.
 
 ### B. Guided terminal run
 
@@ -130,7 +152,7 @@ compliance attestation.
 ## More documentation
 
 - [Guide](docs/GUIDE.md) — SSVC model, CISA Vulnrichment, BOD 26-04, fleet
-  import, scripted `run` options, dependency remediation, evidence connectors,
+  import, continuous monitoring, scripted `run` options, dependency remediation, evidence connectors,
   AI backends, deployment, limits, development
 - [Repository import and coverage model](docs/REPOSITORY_IMPORT.md)
 - [Reviewer validation protocol](docs/VALIDATION.md)
