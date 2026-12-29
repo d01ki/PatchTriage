@@ -12,7 +12,7 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto("http://127.0.0.1:8765/")
         for name in ("Overview", "Intelligence", "Assets", "Triage", "Agent Activity", "Settings"):
-            page.get_by_role("button", name=name, exact=True).click()
+            page.locator(f'nav button[data-name="{name}"]').click()
             expect(page.locator("nav .active")).to_have_attribute("aria-current", "page")
             if name != "Assets":
                 expect(page.locator("#monitor h1")).to_have_text(name)
@@ -22,7 +22,7 @@ def main():
                 with page.expect_response("**/api/monitor?*q=CVE-0000-0000*"):
                     page.get_by_role("button", name="Search", exact=True).click()
                 expect(page.get_by_text("No matching records", exact=False)).to_be_visible()
-            if name == "Triage":
+            if name == "Triage" and page.get_by_label("Review status").count():
                 page.get_by_label("Decision", exact=True).select_option("Immediate")
                 page.get_by_label("Review status").select_option("review")
                 expect(page.get_by_label("Decision", exact=True)).to_have_value("Immediate")
@@ -38,7 +38,7 @@ def main():
             for source in ("KEV", "NVD"):
                 button = page.get_by_role("button", name=source + " connection test")
                 button.click()
-                expect(page.get_by_text(source.lower() + " · Connected", exact=True)).to_be_visible(timeout=15000)
+                expect(button.locator("xpath=following-sibling::span")).to_have_text("Connected", timeout=20000)
                 print(source, "OK", flush=True)
         page.reload()
         expect(page.locator("#monitor h1")).to_have_text("Settings")

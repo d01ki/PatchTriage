@@ -43,7 +43,7 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
                   (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at,code_path))
 
 
-def project(path, rows):
+def project(path, rows, detail=False):
     prepare(path)
     with db(path) as c:
         notes = {r["id"]:dict(r) for r in c.execute("SELECT * FROM reviews ORDER BY seq")}
@@ -68,4 +68,12 @@ def project(path, rows):
             evidence=note.get("evidence","") if current else "",
             review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
             missing=a["needs_confirmation"],refs=row["evidence"]))
+        if detail:
+            result[-1]["points"] = [
+                dict(key=key, label=a[key]["label"], source=a[key]["source"],
+                     confidence=a[key]["confidence"], evidence=a[key]["evidence"],
+                     confirm=a[key]["needs_confirmation"])
+                for key in ("exploitation", "system_exposure", "automatable", "human_impact",
+                            "mission_impact", "safety_impact")]
+            result[-1].update(rationale=a["rationale"], tree=row["tree"], reviewed_at=note.get("at", "") if current else "")
     return result

@@ -760,6 +760,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(PAGE.encode("utf-8"))
             if path == "/api/monitor":
                 return self._send_json(continuous.state(workspace,self.path))
+            if path == "/api/vulnerability":
+                try:
+                    return self._send_json(continuous.vulnerability(workspace,self.path))
+                except ValueError as exc:
+                    return self._send_json({"error":str(exc)},400)
         if path == "/":
             return self._send(INDEX_HTML.encode("utf-8"))
         if path == "/api/config":

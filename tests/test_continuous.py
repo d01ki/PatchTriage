@@ -198,12 +198,21 @@ class Sync(unittest.TestCase):
                 continuous.register(ws,t,[sample()])
                 self.assertEqual(len(a.get("/api/monitor").json()["decisions"]),1)
                 self.assertEqual(b.get("/api/monitor").json()["decisions"],[])
+                detail = a.get("/api/vulnerability",params=dict(cve=KEY)).json()
+                self.assertEqual(detail["cve"],KEY)
+                self.assertTrue(detail["decisions"][0]["points"])
+                self.assertEqual(b.get("/api/vulnerability",params=dict(cve=KEY)).json()["decisions"],[])
+                for bad in ("","x","CVE-1-1","CVE-2026-1' OR 1=1"):
+                    self.assertEqual(a.get("/api/vulnerability",params=dict(cve=bad)).status_code,400)
+                self.assertEqual(a.get("/api/vulnerability",params=dict(cve=KEY),
+                                       headers={"Host":"example.org"}).status_code,403)
                 self.assertEqual(a.post("/api/monitor",json={}).status_code,403)
                 self.assertEqual(a.post("/api/monitor",headers={"Origin":"https://example.org"},
                                         json={}).status_code,403)
                 self.assertEqual(a.get("/api/monitor",headers={"Host":"example.org"}).status_code,403)
                 with patch.dict("os.environ",PATCHTRIAGE_DEPLOYMENT_MODE="public"):
                     self.assertEqual(a.get("/api/monitor").status_code,404)
+                    self.assertEqual(a.get("/api/vulnerability",params=dict(cve=KEY)).status_code,404)
 
     def test_backup_and_schema(self):
         m.sync(self.path,"kev",m.kev,catalog,NOW)

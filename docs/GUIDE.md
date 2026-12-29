@@ -244,10 +244,10 @@ SSVC produces a categorical deployment decision, not a numerical risk score.
 The day targets are PatchTriage workflow defaults; they are not additional
 CERT/CC decision values. Organizations should map them to their own policy.
 
-The GUI opens with **Patch what matters first.** and an introduction to the
-decision model. Choose **Open workspace** or try the offline demo to begin.
-**Overview** returns to the introduction; refreshing `#workspace` keeps the
-workspace open with its saved results.
+The local GUI opens on **Overview**. Choose **Assets** in the sidebar, then add a
+target or run the offline demo; saved results stay there after a refresh. Public
+mode, and `PATCHTRIAGE_MONITOR=0`, open with the introduction **Patch what
+matters first.** instead; there, choose **Open workspace**.
 
 The desktop workspace keeps the target list and totals on the left and the selected result on
 the right. At typical laptop viewport sizes (1280×720 and 1366×768), the demo's
@@ -720,7 +720,7 @@ patchtriage verify --repeats 25 --output verification_report.json
 
 Start with `docker compose up -d --build gui` on the loopback interface. Use the same browser profile and host for each visit. No login. Keep the dashboard private. The public deployment mode does not mount monitor routes. The Compose GUI port is bound to 127.0.0.1. For an offline demonstration use the CLI demo or disable the monitor and use the bundled demo.
 
-1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. GitHub advisories cover seven days initially. CVE records (hourly) and Exploit-DB search metadata (six-hourly) rotate through up to 20 public IDs per run. They are partial samples, not a full mirror. EPSS refreshes daily for known NVD/KEV IDs. EPSS, CVE and Exploit-DB wait for public IDs on first launch. Newly added IDs may need the next cycle. KEV daily counts stay unconfirmed until a successful refresh at or after 08:00 JST. First detections include the initial import. Search recognizes compact forms of explicit nicknames such as “aka Demo-Bug” via “demobug”. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed.
+1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. NVD publications of the last 90 days are added once for the activity chart; if that request fails, the normal window is still saved and the history is retried. GitHub advisories cover seven days initially. CVE records (hourly) and Exploit-DB search metadata (six-hourly) rotate through up to 20 public IDs per run. They are partial samples, not a full mirror. EPSS refreshes daily for known NVD/KEV IDs. EPSS, CVE and Exploit-DB wait for public IDs on first launch. Newly added IDs may need the next cycle. KEV daily counts stay unconfirmed until a successful refresh at or after 08:00 JST. First detections include the initial import. Search recognizes compact forms of explicit nicknames such as “aka Demo-Bug” via “demobug”. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed. On Overview a dash means not collected and `0` means collected with no match; a failed source is labelled. **Last 24 hours** uses exact times for NVD; KEV and Exploit-DB publish dates only, so both dates the window touches are included. A public PoC counts on the day its first reference appeared: the Exploit-DB publication date, or the day an NVD reference was first observed. Charts use JST days, and today's point is incomplete. Select a finding to open `/vulnerability?cve=…` with its SSVC rationale, evidence, review form and decision history.
 2. Assets opens the workspace directly at /assets. The shared navigation keeps the selected target and running jobs in place. Use the browser history to return to Intelligence or Triage. Import a repository, scan or SBOM, set exposure and impact, and run triage. Each successful non-demo run registers the CVE findings resolved by the existing pipeline. Repeat after changing assets or context and to discover newly affected packages. An absent finding is not proof of non-applicability. Archived decisions are not substitutes for fresh scanner runs.
 3. Triage shows per-workspace re-evaluation for existing CVE matches when KEV or NVD evidence changes. It does not rewrite the original report or BOD evaluation. Record network reachability and code invocation independently with local evidence. Neither changes SSVC automatically. Confirming Automatable here affects the monitor snapshot only. Use Assets for enduring overrides and explicit System Exposure. A new asset run replaces the monitor inputs. If KEV disappears, investigate the retained Active result and refresh the underlying asset evidence.
 4. Agent Activity lists up to 100 recent calls. Settings reports configuration and source state. KEV and NVD connection tests use the fixed upstream endpoints without updating cursors. Intelligence displays prior placement hypotheses for an exact KEV vendor/product pair for 30 days, with version applicability unconfirmed. Change environment variables and recreate the GUI container. No API key entry or secret readback in the browser.
@@ -748,6 +748,8 @@ For the browser smoke test, install Playwright in the test environment and run
 `python tests/browser_monitor.py`. Add `--live` to exercise both connection buttons.
 This uses a fresh browser profile. The monitor continues its normal background sync.
 
+Run `python tests/browser_visual.py` for every screen, layout and state with fixture data
+(`--shots DIR` keeps screenshots).
 Run `python tests/browser_replay.py` with an editable install to replay an old CVE
 entering KEV twice, inspect the Active path and submit a review in Chromium.
 This test runs its own loopback server with temporary storage and fixture data.

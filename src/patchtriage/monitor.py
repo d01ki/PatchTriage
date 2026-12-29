@@ -15,6 +15,7 @@ JST = timezone(timedelta(hours=9))
 CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 NVD = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+FIRST_SYNC_DAYS = 30
 
 
 def dump(data):
@@ -52,6 +53,8 @@ def initialize(path):
           old TEXT,new TEXT,at TEXT);
         CREATE TABLE IF NOT EXISTS checked(source TEXT,cve TEXT,at TEXT,PRIMARY KEY(source,cve));
         CREATE TABLE IF NOT EXISTS x_daily(day TEXT PRIMARY KEY, count INTEGER, partial INTEGER);
+        CREATE TABLE IF NOT EXISTS coverage(source TEXT PRIMARY KEY, since TEXT);
+        CREATE TABLE IF NOT EXISTS poc_dates(cve TEXT PRIMARY KEY, day TEXT);
         PRAGMA user_version=1;
         """)
 
@@ -87,40 +90,49 @@ def kev(fetch, since, now):
     return rows
 
 
-def nvd(fetch, since, now):
-    start = since - timedelta(minutes=5) if since else now - timedelta(days=30)
+def nvd_record(v):
+    refs = [r["url"] for r in v.get("references", []) if "Exploit" in r.get("tags", [])]
+    scores = [m["cvssData"]["baseScore"] for k in ("cvssMetricV40", "cvssMetricV31",
+              "cvssMetricV30", "cvssMetricV2") for m in v.get("metrics", {}).get(k, [])]
+    return dict(description=next((d["value"] for d in v.get("descriptions", [])
+                                  if d["lang"] == "en"), ""), published=v["published"],
+                status=v.get("vulnStatus"), cvss=next(iter(scores), None),
+                poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
+
+
+def nvd_window(fetch, field, start, end):
+    """Every record whose ``field`` (lastMod or pub) date is inside the window."""
     key = os.getenv("NVD_API_KEY")
     rows = {}
-    while start < now:
-        end = min(now, start + timedelta(days=119))
+    while start < end:
+        # NVD rejects windows longer than 120 days.
+        stop = min(end, start + timedelta(days=119))
         offset = 0
         total = None
         while True:
             data = fetch(NVD, headers={"apiKey": key} if key else {}, params={
-                "lastModStartDate": start.isoformat(timespec="milliseconds"),
-                "lastModEndDate": end.isoformat(timespec="milliseconds"), "startIndex": offset})
+                field + "StartDate": start.isoformat(timespec="milliseconds"),
+                field + "EndDate": stop.isoformat(timespec="milliseconds"), "startIndex": offset})
             if total is None:
                 total = data["totalResults"]
             if data["startIndex"] != offset or total != data["totalResults"]:
                 raise ValueError("unstable page")
             for row in data["vulnerabilities"]:
-                v = row["cve"]
-                refs = [r["url"] for r in v.get("references", []) if "Exploit" in r.get("tags", [])]
-                scores = [m["cvssData"]["baseScore"] for k in ("cvssMetricV40", "cvssMetricV31",
-                          "cvssMetricV30", "cvssMetricV2") for m in v.get("metrics", {}).get(k, [])]
-                rows[v["id"]] = dict(description=next((d["value"] for d in v.get("descriptions", [])
-                                     if d["lang"] == "en"), ""), published=v["published"],
-                                     status=v.get("vulnStatus"), cvss=next(iter(scores), None),
-                                     poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
+                rows[row["cve"]["id"]] = nvd_record(row["cve"])
             offset += len(data["vulnerabilities"])
             if offset == total:
                 break
             if not data["vulnerabilities"] or offset > total:
                 raise ValueError("missing page")
-            if fetch is not None and getattr(fetch,"rate_limited",False):
+            if getattr(fetch, "rate_limited", False):
                 time.sleep(.7 if key else 6.2)
-        start = end
+        start = stop
     return rows
+
+
+def nvd(fetch, since, now):
+    return nvd_window(fetch, "lastMod", since - timedelta(minutes=5) if since
+                      else now - timedelta(days=FIRST_SYNC_DAYS), now)
 
 
 def backup(path, destination):
@@ -175,6 +187,9 @@ def sync(path, source, loader, fetch=get, now=None):
                               "DO UPDATE SET current=1", (source, key, h, dump(value), stamp))
                 c.execute("INSERT INTO changes(cve,source,old,new,at) VALUES(?,?,?,?,?)",
                           (key, source, old.get(key), h, stamp))
+            covers = getattr(loader, "covers", None)
+            if covers:
+                c.execute("INSERT OR REPLACE INTO coverage VALUES(?,?)", (source, covers.isoformat()))
             c.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",
                       (source, stamp, stamp, "ok", len(rows)))
         return True

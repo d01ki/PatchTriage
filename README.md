@@ -16,7 +16,7 @@ to produce an action queue: **Immediate**, **Out-of-Cycle**, **Scheduled**, or
 > explanations are checked against the deterministic result. Monitor agents
 > can also suggest evidence for separate analyst review.
 
-![PatchTriage Web GUI: the offline demo's SSVC outcome breakdown and the flow from Exploitation, System Exposure, Automatable and Human Impact to each outcome](docs/demo.png)
+![PatchTriage Web GUI: the offline demo in Assets, with the SSVC outcome breakdown and the decision path from Exploitation, System Exposure, Automatable and Human Impact to Immediate](docs/demo.png)
 
 <details>
 <summary>Decision path for a single finding</summary>
@@ -64,7 +64,7 @@ Invoke-Item .\out\demo_report.html   # C: demo
 
 ### A. Web GUI
 
-Open **Overview** for the local feed, then select **Assets** in the same navigation bar to add a target and run triage. **Triage** links each finding to its asset and public evidence. No login is required. AI and X are disabled by default. X requires an explicit per-post rate and daily USD limit. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
+Open **Overview** for new CVEs, KEV additions, public PoCs, your SSVC results and the priority queue. Select **Assets** in the sidebar to add a target and run triage. **Triage** lists every monitored finding; select one to see the decision rationale, its evidence and the review form. No login is required. AI and X are disabled by default. X requires an explicit per-post rate and daily USD limit. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
 
 1. Select **+ Add target**, name the system, and answer the SSVC context you
    know (unknown is fine; it is flagged for confirmation).

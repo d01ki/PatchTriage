@@ -1,10 +1,43 @@
 """Feed projections and scheduled local collection."""
 import json
+import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta
 
-from .monitor import UTC, JST, db, sync, kev, nvd, get, CVE, name_key
+from .monitor import UTC, JST, db, sync, kev, nvd, nvd_window, get, CVE, name_key
+
+log = logging.getLogger(__name__)
+HISTORY_DAYS = 90
+DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def nvd_with_history(path):
+    """Regular NVD synchronization plus one backfill for the 90-day chart.
+
+    The first incremental window only holds recently modified records. Older
+    publication dates are requested once; until that succeeds the earlier days
+    stay marked as not collected instead of appearing as zero.
+    """
+    def load(fetch, since, now):
+        rows = nvd(fetch, since, now)
+        with db(path) as c:
+            done = c.execute("SELECT 1 FROM coverage WHERE source='nvd'").fetchone()
+        if not done:
+            start = now - timedelta(days=HISTORY_DAYS)
+            try:
+                if getattr(fetch, "rate_limited", False):
+                    time.sleep(6.2)
+                history = nvd_window(fetch, "pub", start, now)
+            except Exception as exc:
+                # The current window is valid on its own. Retry at the next interval.
+                log.warning("NVD history backfill failed: %s", type(exc).__name__)
+            else:
+                rows = {**history, **rows}
+                load.covers = start
+        return rows
+    return load
 
 
 def epss(path):
@@ -112,12 +145,19 @@ def metadata(path, source):
                              headers={"X-Requested-With":"XMLHttpRequest","Accept":"application/json"})
                 hits = parse_exploitdb(data,key)
                 rows[key] = dict(url=EXPLOITDB_URL,poc=[r["url"] for r in hits])
+                # Kept outside the evidence body: a date is not new evidence and
+                # must not reopen a confirmed decision.
+                published = min((r["published_at"][:10] for r in hits
+                                 if DAY.fullmatch(r["published_at"][:10])), default="")
+                if published:
+                    with db(path) as c:
+                        c.execute("INSERT OR REPLACE INTO poc_dates VALUES(?,?)", (key, published))
         return rows
     return load
 
 
 def sources(path):
-    jobs = {"kev": (900,kev), "nvd": (7200,nvd), "github": (10800,aliases),
+    jobs = {"kev": (900,kev), "nvd": (7200,nvd_with_history(path)), "github": (10800,aliases),
             "epss": (86400,epss(path))}
     jobs["cve"] = (3600,metadata(path,"cve"))
     jobs["exploitdb"] = (21600,metadata(path,"exploitdb"))
@@ -150,6 +190,7 @@ def overview(path, now=None, query="", source="", page=0):
             sql = sql.replace("instr(lower(body),?)", "instr(lower(body),?) OR instr(json_extract(body,'$.name_keys'),?)")
             args += (name_key(q),)
         total = c.execute("SELECT count(DISTINCT cve)"+sql,args).fetchone()[0]
+        collected = c.execute("SELECT count(DISTINCT cve) FROM evidence WHERE current=1").fetchone()[0]
         keys = c.execute("SELECT cve,max(seen) t"+sql+" GROUP BY cve ORDER BY t DESC,cve "
                          "LIMIT 50 OFFSET ?", (*args,50*page))
         items = []
@@ -163,7 +204,7 @@ def overview(path, now=None, query="", source="", page=0):
                              (midnight.isoformat(), now.isoformat())).fetchone()[0]
         kev_dates = [json.loads(r[0])["added"] for r in c.execute(
             "SELECT body FROM evidence WHERE source='kev' AND current=1")]
-    return dict(items=items,total=total,runs=runs,verified=verified,detected=detected,kev=len(kev_dates),
+    return dict(items=items,total=total,collected=collected,runs=runs,verified=verified,detected=detected,kev=len(kev_dates),
                 yesterday=kev_dates.count(str(day-timedelta(days=1))),
                 today=kev_dates.count(str(day)))
 

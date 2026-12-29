@@ -116,6 +116,21 @@ def state(workspace,url):
                     daily=os.getenv("PATCHTRIAGE_DAILY_CALLS","10")))
 
 
+def vulnerability(workspace,url):
+    """Everything known about one CVE: public records and this workspace's decisions."""
+    key = parse_qs(urlsplit(url).query).get("cve",[""])[0].upper()
+    if not monitor.CVE.fullmatch(key):
+        raise ValueError("invalid CVE")
+    local = private(workspace)
+    watch.setup(local)
+    rows = [r for r in watch.timeline(local,targets.load_targets(workspace)) if r["cve"]==key]
+    feeds_ = monitor.read(feed(),key)
+    agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
+    return dict(cve=key,feeds=feeds_,decisions=review.project(local,rows,detail=True),
+                knowledge=research.product_notes(local,feeds_) if agents else [],
+                settings=dict(agents=agents))
+
+
 def check_connection(source):
     """Fixed public endpoints only. X and model requests are intentionally excluded."""
     import httpx

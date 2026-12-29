@@ -1,0 +1,129 @@
+// Shell: navigation, routing and data loading.
+const root=$('#monitor main'),statusBox=$('#monitor-status')
+const routes={'Overview':'/','Intelligence':'/intelligence','Assets':'/assets','Triage':'/triage','Agent Activity':'/activity','Settings':'/settings'}
+let current='Overview',generation=0,rendered=''
+
+async function send(payload){
+ const r=await fetch('/api/monitor',{method:'POST',headers:{'Content-Type':'application/json','X-PatchTriage':'local'},body:JSON.stringify(payload)})
+ if(!r.ok)throw Error('Not saved. Check the evidence and settings, and reload if the finding has changed.')
+ return r.json()
+}
+function visit(path){
+ if(location.pathname+(location.search||'')!==path||location.hash)window.history.pushState(null,'',path)
+ showRoute()
+}
+const navigate=name=>visit(routes[name])
+function openAsset(id){navigate('Assets');selectTarget(id)}
+
+const reachOrder=['reachable','possible','unknown','unreachable']
+const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||b.kev-a.kev||b.poc-a.poc||
+ reachOrder.indexOf(a.reach)-reachOrder.indexOf(b.reach)||(a.cve<b.cve?1:a.cve>b.cve?-1:0)
+const findings=data=>data.decisions.filter(r=>r.latest).sort(byPriority)
+
+for(const name of Object.keys(routes)){
+ const b=el($('nav'),'button');b.type='button';b.dataset.name=name
+ b.onclick=()=>navigate(name)
+ icon(b,name.split(' ')[0]==='Agent'?'Activity':name,24)
+ el(b,'span',name)
+ if(name==='Triage'){const n=el(b,'span',null,'urgent num');n.id='urgent';n.hidden=true}
+}
+$('.brand').onclick=e=>{e.preventDefault();navigate('Overview')}
+
+// The asset workspace is shared with the public page. Move its existing
+// controls into the common page header instead of duplicating their logic.
+function assetHeader(){
+ const head=el($('#assets-header'),'div',null,'page-header')
+ el(head,'h1','Assets')
+ const tools=el(head,'div',null,'tools')
+ for(const id of ['demo','fleet-open','new-target','runall'])tools.append($('#'+id))
+ $('#demo').textContent='Run the offline demo';$('#fleet-open').textContent='Import organization'
+ $('#new-target').textContent='Add target';$('#runall').textContent='Run triage'
+ $('#new-target').className='btn';$('#runall').className='btn primary'
+ $('#assets-header').append($('.kpis'))
+}
+const header=document.createElement('div');header.id='assets-header'
+$('#workspace').prepend(header)
+assetHeader()
+
+function sidebar(data){
+ const active=Object.values(data.runs).filter(r=>r.interval_minutes),good=active.filter(r=>r.state==='ok'&&!r.stale).length
+ const health=$('#health')
+ health.className=!good?'offline':good===active.length?'online':'partial'
+ health.textContent=good?'Collectors online':'Collectors offline'
+ health.title=good+' of '+active.length+' collectors up to date'
+ const urgent=data.decisions.filter(r=>r.latest&&r.decision==='Immediate').length,badge=$('#urgent')
+ badge.hidden=!urgent;badge.textContent=fmt(urgent);badge.title=plural(urgent,'Immediate decision')
+}
+function showRoute(){
+ if(location.hash==='#workspace')window.history.replaceState(null,'','/assets')
+ else if(location.hash==='#home')window.history.replaceState(null,'','/')
+ const detail=location.pathname==='/vulnerability'
+ current=detail?'Vulnerability':Object.keys(routes).find(name=>routes[name]===location.pathname)||'Overview'
+ const assets=current==='Assets',section=!detail?current:/finding=/.test(location.search)?'Triage':'Intelligence'
+ $('#home').hidden=true
+ $('#workspace').hidden=!assets
+ $('#monitor').hidden=assets
+ document.title=(detail?new URLSearchParams(location.search).get('cve')||current:current)+' · PatchTriage'
+ for(const b of document.querySelectorAll('nav button[data-name]')){
+  const selected=b.dataset.name===section
+  b.className=selected?'active':''
+  b.setAttribute('aria-current',selected?'page':'false')
+ }
+ statusBox.replaceChildren()
+ $('#monitor').scrollTop=0
+ root.replaceChildren();rendered=''
+ if(!assets)skeleton(root)
+ refresh()
+}
+function render(data){
+ sidebar(data)
+ if(current==='Assets')return
+ root.replaceChildren();rendered=current
+ root.className='view-'+current.toLowerCase().replace(' ','-')
+ if(current==='Overview')overview(data,findings(data))
+ else if(current==='Intelligence')intelligence(data)
+ else if(current==='Triage')triage(data,findings(data))
+ else if(current==='Agent Activity')agentActivity(data)
+ else settings(data)
+}
+function failed(message){
+ // Keep the last successful view on screen; replace only an empty one.
+ statusBox.replaceChildren()
+ if(rendered===current){
+  const bar=el(statusBox,'div',null,'offline-bar');icon(bar,'offline',18)
+  el(bar,'span',message+' Showing the last loaded data.');button(bar,'Retry',refresh,{kind:'small'})
+  return
+ }
+ root.replaceChildren()
+ el(el(root,'div',null,'page-header'),'h1',current)
+ const box=emptyState(panel(root),'offline','Unable to load this page',message,[['Retry',refresh]])
+ box.setAttribute('role','alert')
+}
+async function load(url){
+ let r
+ try{r=await fetch(url)}catch{throw Error('The PatchTriage server did not respond.')}
+ if(!r.ok)throw Error(r.status===400?'The address is not valid.':'The server could not read the workspace.')
+ return r.json()
+}
+async function refresh(){
+ const id=++generation,view=current
+ try{
+  if(view==='Vulnerability'){
+   const cve=new URLSearchParams(location.search).get('cve')||''
+   const [detail,state]=await Promise.all([load('/api/vulnerability?cve='+encodeURIComponent(cve)),load('/api/monitor?')])
+   if(generation!==id)return
+   statusBox.replaceChildren();sidebar(state);root.replaceChildren();rendered=view;root.className='view-vulnerability';vulnerability(detail)
+   return
+  }
+  const query=view==='Intelligence'?new URLSearchParams(filters):view==='Overview'?'series=1':''
+  const data=await load('/api/monitor?'+query)
+  if(generation!==id)return
+  statusBox.replaceChildren();render(data)
+ }catch(error){
+  if(generation===id&&view!=='Assets')failed(error.message)
+ }
+}
+window.monitorRoute=showRoute
+window.addEventListener('popstate',showRoute)
+showRoute()
+setInterval(()=>{if(current==='Overview'&&!document.hidden&&!root.matches(':focus-within'))refresh()},60000)

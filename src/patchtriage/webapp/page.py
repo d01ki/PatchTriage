@@ -773,6 +773,7 @@ _TEMPLATE = r"""<!doctype html>
   .landing .node{background:#f7f5ff;border-color:#e6dfff;border-radius:10px}
   .workspace{background:#f7f8fc}
   .workspace .sidebar{padding:11px}
+  .dropzone{border:1px dashed var(--line2);border-radius:10px;padding:18px;text-align:center}.dropzone.over{border-color:var(--acc)}
   .btn.primary{box-shadow:0 3px 8px #5321b621}
   .btn.ghost:hover,.target:hover,.queuetable tbody tr:hover{background:#f5f2ff;color:var(--ink)}
   .target.active{background:#f1edff;border-color:var(--acc)}
@@ -1019,7 +1020,8 @@ async function resumeActiveJobs(){
 
 function contextTags(target){
   const exposure=target.system_exposure||"unknown",mission=target.mission_impact||"unknown",safety=target.safety_impact||"unknown";
-  const tags=[`<span class="tag ${exposure==="open"?"hot":exposure==="unknown"?"warn":""}">EXP ${esc(exposure)}</span>`,`<span class="tag ${mission==="unknown"?"warn":""}">MI ${esc(mission)}</span>`,`<span class="tag ${safety==="unknown"?"warn":""}">SI ${esc(safety)}</span>`];
+  const named=value=>value==="unknown"?"Not assessed":SSVC_LABELS[value]||value;
+  const tags=[["Exposure",exposure,exposure==="open"?"hot":""],["Mission impact",mission,""],["Safety impact",safety,""]].map(([label,value,tone])=>`<span class="tag ${value==="unknown"?"warn":tone}">${label}: ${esc(named(value))}</span>`);
   const bod=target.bod2604_applicability||"unknown";
   if(bod==="required"||bod==="voluntary")tags.push(`<span class="tag">BOD 26-04 ${bod} · PE ${esc(target.publicly_exposed||"unknown")}</span>`);
   if(target.demo)tags.push('<span class="tag demo">offline demo</span>');
@@ -1399,7 +1401,12 @@ function statusCard(id,status){
 }
 function emptyWorkspace(){return `<div class="empty lightpanel"><div class="emptycontent"><div class="eyebrow">Evidence → decision → action</div><h3>What should you patch first?</h3><p>Add a system and its scan or SBOM. See the next action and the evidence behind every decision.</p><div class="startsteps"><div class="startstep"><b><span>01</span> Add a target</b>Name the system and its context.</div><div class="startstep"><b><span>02</span> Add evidence</b>Upload a scan or import a repository.</div><div class="startstep"><b><span>03</span> Run triage</b>Review the path. Save your report.</div></div><div class="startactions"><button class="btn primary new-target-trigger">+ Add your first target</button><button class="btn demo-trigger">Try the offline demo</button></div></div></div>`;}
 function targetSetup(target){
-  return `<article class="empty lightpanel" data-id="${esc(target.id)}"><div class="emptycontent"><div class="eyebrow">${target.source_file?"Ready to assess":"Step 2 · Add evidence"}</div><h3>${esc(target.name)}</h3><p>${target.source_file?"Your evidence is attached. Run triage to produce the decision path and a downloadable report.":"Upload CycloneDX/SPDX JSON (or Trivy/Grype/OSV scanner JSON), or import a repository."}</p><div class="targetsummary">${contextTags(target)}</div>${target.source_file?`<p class="source ready">${esc(target.source_name||target.source_format)} · ${Math.max(1,Math.round((target.source_size||0)/1024))} KiB · SHA-256 ${esc((target.source_sha256||"").slice(0,12))}</p>`:""}<div class="startactions">${target.source_file?'<button class="btn primary" data-action="run">Run triage →</button>':''}<button class="btn ${target.source_file?"":"primary"}" data-action="import">Upload SBOM</button><button class="btn attach" data-action="repository">Import repository</button></div><div class="targetactions"><button class="textbutton" data-action="edit">Review context</button><button class="textbutton" data-action="delete">Delete target</button>${RESULTS.has(target.id)?'<button class="textbutton" data-action="view">Back to results</button>':""}</div></div></article>`;
+  const ready=target.source_file;
+  const buttons=`<div class="startactions">${ready?'<button class="btn primary" data-action="run">Run triage</button>':""}<button class="btn ${ready?"":"primary"}" data-action="import">Upload SBOM</button><button class="btn attach" data-action="repository">Import repository</button></div>`;
+  const evidence=ready
+    ?`<p class="source ready">${esc(target.source_name||target.source_format)} · ${Math.max(1,Math.round((target.source_size||0)/1024))} KiB · SHA-256 ${esc((target.source_sha256||"").slice(0,12))}</p>${buttons}`
+    :`<div class="dropzone"><strong>Drop an SBOM or scan here</strong><p>CycloneDX/SPDX JSON, or Trivy, Grype and OSV scanner JSON. The file stays in this workspace.</p>${buttons}</div>`;
+  return `<article class="empty lightpanel" data-id="${esc(target.id)}"><div class="emptycontent"><div class="eyebrow">${ready?"Step 3 · Run triage":"Step 2 · Add evidence"}</div><h3>${esc(target.name)}</h3><p>${ready?"Your evidence is attached. Run triage to produce the decision path and a downloadable report.":"PatchTriage matches the components in your SBOM with known vulnerabilities."}</p><div class="targetsummary">${contextTags(target)}</div>${evidence}<div class="targetactions"><button class="textbutton" data-action="edit">Review context</button><button class="textbutton" data-action="delete">Delete target</button>${RESULTS.has(target.id)?'<button class="textbutton" data-action="view">Back to results</button>':""}</div></div></article>`;
 }
 const treeSize=typeof ResizeObserver==="undefined"?null:new ResizeObserver(entries=>{
   for(const {target,contentRect} of entries){
@@ -1756,14 +1763,22 @@ document.getElementById("repo-import").onclick=async()=>{
   }catch(error){notify((error.importState==="cancelled"?"Repository import cancelled: ":"Repository import failed: ")+error.message,true);}
   finally{renderImportDialog("repo");}
 };
-document.getElementById("filepick").onchange=async event=>{
-  const file=event.target.files[0];if(!file||!pickTarget)return;
+async function attachEvidence(targetId,file){
   const maxBytes=(CFG.limits&&CFG.limits.source_bytes)||16*1024*1024;
-  if(file.size>maxBytes){notify(`Evidence file must be ${Math.floor(maxBytes/1024/1024)} MiB or smaller.`,true);event.target.value="";return;}
-  try{const targetId=pickTarget;const imported=await api("POST",`/api/targets/${targetId}/source`,{content:await file.text(),filename:file.name});RESULTS.delete(targetId);STATUS.delete(targetId);await loadTargets();renderResults();notify(`${file.name} attached (SHA-256 ${imported.sha256.slice(0,12)}).`);}
+  if(file.size>maxBytes){notify(`Evidence file must be ${Math.floor(maxBytes/1024/1024)} MiB or smaller.`,true);return;}
+  try{const imported=await api("POST",`/api/targets/${targetId}/source`,{content:await file.text(),filename:file.name});RESULTS.delete(targetId);STATUS.delete(targetId);await loadTargets();renderResults();notify(`${file.name} attached (SHA-256 ${imported.sha256.slice(0,12)}).`);}
   catch(error){notify("Import failed: "+error.message,true);}
-  event.target.value="";pickTarget=null;
+}
+document.getElementById("filepick").onchange=async event=>{
+  const file=event.target.files[0],targetId=pickTarget;if(!file||!targetId)return;
+  await attachEvidence(targetId,file);event.target.value="";pickTarget=null;
 };
+for(const type of ["dragover","dragleave","drop"])document.getElementById("results").addEventListener(type,event=>{
+  const zone=event.target.closest(".dropzone");if(!zone)return;
+  event.preventDefault();zone.classList.toggle("over",type==="dragover");
+  const file=type==="drop"&&event.dataTransfer.files[0];
+  if(file)attachEvidence(zone.closest("[data-id]").dataset.id,file);
+});
 document.getElementById("runall").onclick=()=>runTargets(TARGETS.filter(t=>t.source_file).map(t=>t.id));
 
 function showBootError(error){booting=false;renderedView="";document.getElementById("results").innerHTML=`<div class="result statecard failed" role="alert"><strong>Workspace could not be loaded</strong><span>${esc(error.message)}</span><button class="btn" id="retry-boot">Reconnect to workspace</button></div>`;document.getElementById("retry-boot").onclick=()=>boot().catch(showBootError);}
