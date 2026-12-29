@@ -123,11 +123,11 @@ flowchart TD
 
 - [x] P0 現行 CLI・GUI・決定木・設定・キャッシュを調査。オフラインデモの入力、4区分、経路を回帰テストとして固定。
 - [x] P1 永続化と同期ワーカー。KEV と NVD を先行。再起動、重複、ページ途中失敗、前日照合、旧 CVE 追加を固定データで検証。
-- [ ] P2 ログインなしの Overview / Intelligence。SBOM ゼロで閲覧でき、画面再読込で外部 API が走らない。EPSS・PoC・別名・X 任意連携を追加。
+- [x] P2 ログインなしの Overview / Intelligence。SBOM ゼロで閲覧でき、画面再読込で外部 API が走らない。EPSS・PoC・別名・X 任意連携を追加。
 - [x] P3 資産照合と差分再評価。2資産のうち該当する1資産だけ再計算。KEV 追加で Active になり、最終区分が同じでも根拠差分が残る。
 - [x] P4 Intelligence Agent と製品知識。偽の証拠ID、投稿内の指示、無効 JSON、予算切れをモックで検証。
 - [x] P5 Triage Agent と確認画面。WAF 後段、機能不明、未認証 RCE、業務停止 DoS を検証。候補承認前後と再現性を比較。
-- [ ] P6 6画面を通して受入。キーなし・両社モック・オフラインで回帰確認。秘密値漏えい、外部公開、移行・復元を確認し README と GUIDE を更新。
+- [x] P6 6画面を通して受入。キーなし・両社モック・オフラインで回帰確認。秘密値漏えい、外部公開、移行・復元を確認し README と GUIDE を更新。
 
 完了条件：上記シナリオが再現でき、同一確定入力の SSVC 不一致 0 件、同一イベントの重複判定 0 件。既存 CI と追加テストの結果を記録。実キーを使う有料テストは通常 CI から分離。
 
@@ -145,7 +145,7 @@ flowchart TD
 | P6 | Codex | webapp/continuous.py、dashboard.py、server.py、runner.py、Compose、README、GUIDE。Python unittest 18/18、Node 16/16、compose config、diff --check 成功。旧版と修正版のOSV照合、CVE・PoC取得のモック、WAF配下の未認証RCE・DoS、KEV撤回保留、SQLiteバックアップ復元、GUIデモ4件の経路、別セッション・公開モード・Origin拒否を確認 | 全体CIと実ブラウザーの確認 |
 | P6 追加 | Codex | 製品知識の同一ベンダー制約・コード経路分離・接続先固定のテストを追加。Node 16/16、Python 18/18 | 実通信・全体CI |
 
-### 検証範囲と引き継ぎ
+### 2026-12-29 時点の検証範囲と引き継ぎ
 
 - 2026-12-29、Windows Python 3.14。GitHub 連携から取得した対象ソースで `python -m unittest discover -s tests -p test_continuous.py` を段階実行。GUI 結合時だけローカル検証プロセス内で不足する PyYAML の import を ruamel.yaml に割当。YAML 読込経路は未検証。製品コードの依存は変更なし。P0 のデモ確認は P6 で実施済み。
 - `node --test tests/dashboard.test.cjs tests/webapp_state.test.cjs` は DOM モックと既存テスト。実ブラウザー操作とは区別する。実行した Docker 検証は `docker compose config --quiet`。WSL・Docker Engine はアクセス拒否、外部パッケージ取得不可で pytest 全体とコンテナ起動未確認。対象ファイルだけのローカル一時 Git インデックスで差分検査。通常の CI は main push / pull_request 対象。
@@ -153,3 +153,17 @@ flowchart TD
 - P3 の対象は最新の成功済みスキャンで確定した CVE。SBOM アップロードだけでの全件再照合や新規 CVE の発見には再スキャンが必要。元レポートは上書きしない。
 - P4 は CVE と根拠ハッシュ単位の調査キャッシュ。KEV のベンダー・製品が一致する配置仮説を30日間表示。版固有の適用性判定には転用しない。通貨単位の費用記録は残件。P5 の確認画面は到達性と Automatable。System Exposure の変更は既存 Assets 経由。ネットワークとコード上の呼出経路は別に記録する。
 - P6 残件：実環境で pytest 全体、GUI の起動と画面確認、実フィードの同期、設定画面からの KEV / NVD 接続テストの実通信。実キーを使う課金テストは実行していない。
+
+### 2026-12-30 JST 引き継ぎ
+
+|段階|担当|変更ファイル・検証コマンド・結果・未検証理由|次の一手|
+|---|---|---|---|
+|P0|Codex|Python 3.12 の仮想環境に .[dev] を導入。初回 pytest は子プロセスが python を発見できず1件失敗。仮想環境を有効化して解消。patchtriage demo は4件、patchtriage verify --repeats 100 は全72経路を含め pass|CI の他 OS・Python 版でも確認|
+|P1|Codex|feeds.py で補足取得を公開 ID 登録まで待機し、API の残枠ゼロ時にリセット時刻を考慮。Docker で KEV 1870件、NVD 29264件の同期と再起動後の保持を確認|GitHub 匿名枠回復後に再同期を確認|
+|P2|Codex|monitor.py、feeds.py、pricing.py、dashboard.py、Compose。明示された英語の別名を正規化して検索、JST 08時確認と初検知を分離。X は設定単価と最大件数で UTC 日次予算を事前予約。tests/test_monitor_limits.py で重複・失敗時保持・上限を検証。CVE.org 20件、EPSS と Exploit-DB は別の一時 DB でも各1件実取得。GitHub は HTTP 403 で固定データを使用|X の実課金は未実施。単価は運用者が設定|
+|P3|Codex|既存 tests/test_continuous.py と tests/browser_replay.py で影響版と修正版の分離、KEV 追加、重複判定ゼロ、経路再現を確認|新規該当 CVE 発見には Assets の再スキャンを使用|
+|P4|Codex|triage/providers.py、research.py、pricing.py。両社のトークン数から USD 概算を保存。利用量・単価不明や旧 DB は不明表示。両社モックと旧データ保持を確認|実キー課金と請求額の照合は未実施|
+|P5|Codex|dashboard.py に判定区分・確認状態のフィルターを追加。python tests/browser_replay.py で一時サーバー上の旧 CVE を2回同期し Chromium で根拠を登録。Active 維持と履歴件数を確認|既存の SSVC 決定木を維持|
+|P6|Codex|Dockerfile、README、GUIDE、ci.yml、tests/browser_monitor.py。docker compose config --quiet、build gui demo、up -d --wait gui、run --rm demo（既存成果物保護のため出力名変更）成功。127.0.0.1:8765 healthy。python tests/browser_monitor.py --live で Chromium 6画面・検索・絞り込み・再読込・KEV/NVD 接続成功。Node 16件成功。Playwright の不足ライブラリは /tmp に展開|Settings で外部サービスの状態を確認|
+|全体|Codex|python -m pytest tests -q -rs でネットワークを含め783件成功、Windows 専用3件スキップ。git diff --check 成功。Exploit-DB 本体の20件巡回も成功。EPSS 全対象の同期完了は未確認|次回は GitHub と EPSS の最終成功日時を確認|
+|P6 画面統合|Codex|2026-12-30。origin/main cd40072 の page.py と共通のロゴ、フォント、配色を使用。dashboard.py、server.py、continuous.py、watch.py、review.py で6画面を統合し、Assets へ直接遷移。公開モードは既存画面を維持。Chromium 1280px と 390px でデモと履歴遷移、browser_replay.py で2資産のうち該当資産への移動を確認。pytest 783件成功・Windows 専用3件スキップ、Node 16件成功。EPSS 30373件の同期成功も確認|GitHub API の匿名枠回復後に取得状態を確認|

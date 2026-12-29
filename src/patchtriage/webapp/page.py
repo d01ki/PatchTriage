@@ -1468,6 +1468,7 @@ document.getElementById("new-target").onclick=openTargetForm;
 document.getElementById("context-close").onclick=()=>document.getElementById("contextdialog").close();
 document.getElementById("landing-demo").onclick=launchDemo;
 function showPage(focus=false){
+  if(window.monitorRoute)return window.monitorRoute();
   const workspace=window.location.hash==="#workspace";
   document.getElementById("home").hidden=workspace;
   document.getElementById("workspace").hidden=!workspace;

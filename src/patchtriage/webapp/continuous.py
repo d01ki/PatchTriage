@@ -103,7 +103,7 @@ def state(workspace,url):
     if os.getenv("PATCHTRIAGE_AGENTS")=="1":
         for row in view["items"]:
             row["knowledge"] = research.product_notes(local,row["feeds"])
-    return dict(**view,assets=[dict(name=t["name"],exposure=t.get("system_exposure","unknown"),
+    return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
                 decisions=rows,activity=research.activity(local),
                 settings=dict(nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),

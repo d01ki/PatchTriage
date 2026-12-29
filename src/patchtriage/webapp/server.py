@@ -755,11 +755,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_font(path[len("/fonts/"):])
         workspace = self._workspace()
         if continuous.allowed(self):
-            if path in ("/", "/monitor"):
-                from .dashboard import PAGE
+            from .dashboard import PAGE, ROUTES
+            if path in ROUTES:
                 return self._send(PAGE.encode("utf-8"))
-            if path == "/assets":
-                return self._send(INDEX_HTML.replace("<body>", '<body><a href="/">← Overview</a>',1).encode("utf-8"))
             if path == "/api/monitor":
                 return self._send_json(continuous.state(workspace,self.path))
         if path == "/":

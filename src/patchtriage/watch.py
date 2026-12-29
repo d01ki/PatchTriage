@@ -105,7 +105,7 @@ def advance(path,feed):
 def timeline(path,targets):
     valid = {(t["id"],t.get("input_revision",0)):t["name"] for t in targets}
     with db(path) as c:
-        return [dict(id=r["id"],target=valid[(r["target"],r["revision"])],cve=r["cve"],
+        return [dict(id=r["id"],target_id=r["target"],target=valid[(r["target"],r["revision"])],cve=r["cve"],
                      at=r["at"],**json.loads(r["snapshot"]))
                 for r in c.execute("SELECT * FROM watched JOIN history USING(id) "
                                    "WHERE enabled=1 ORDER BY seq DESC")

@@ -64,7 +64,7 @@ Invoke-Item .\out\demo_report.html   # C: demo
 
 ### A. Web GUI
 
-Open **Overview** for the local feed, then **Assets → 資産登録・Run triage** to open the existing asset console. No login is required. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
+Open **Overview** for the local feed, then select **Assets** in the same navigation bar to add a target and run triage. **Triage** links each finding to its asset and public evidence. No login is required. AI and X are disabled by default. X requires an explicit per-post rate and daily USD limit. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
 
 1. Select **+ Add target**, name the system, and answer the SSVC context you
    know (unknown is fine; it is flagged for confirmation).
