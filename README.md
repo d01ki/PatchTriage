@@ -13,8 +13,8 @@ to produce an action queue: **Immediate**, **Out-of-Cycle**, **Scheduled**, or
 **Defer**.
 
 > AI never chooses the SSVC outcome and never invents a score. Optional AI
-> backends only explain; their claims are checked against the deterministic
-> result.
+> explanations are checked against the deterministic result. Monitor agents
+> can also suggest evidence for separate analyst review.
 
 ![PatchTriage Web GUI: the offline demo's SSVC outcome breakdown and the flow from Exploitation, System Exposure, Automatable and Human Impact to each outcome](docs/demo.png)
 
@@ -63,6 +63,8 @@ Invoke-Item .\out\demo_report.html   # C: demo
 **5. Stop** the GUI with `docker compose down` (targets and caches are kept).
 
 ### A. Web GUI
+
+Open **Overview** for the local feed, then **Assets → 資産登録・Run triage** to open the existing asset console. No login is required. The local monitor starts outbound public feed sync on launch. Set `PATCHTRIAGE_MONITOR=0` before starting for the original GUI. See [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings and limitations.
 
 1. Select **+ Add target**, name the system, and answer the SSVC context you
    know (unknown is fine; it is flagged for confirmation).

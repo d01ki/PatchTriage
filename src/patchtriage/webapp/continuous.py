@@ -1,0 +1,132 @@
+"""Local-only bridge. Never share workspace data with the public feed."""
+import logging
+import os
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+from .. import config, feeds, monitor, research, review, targets, watch
+
+log = logging.getLogger(__name__)
+ACTIVE = False
+LOOPBACK = ("localhost","127.0.0.1","::1")
+
+
+def feed():
+    return config.config_dir() / "intelligence.sqlite3"
+
+
+def private(workspace):
+    return targets.targets_dir(workspace) / "decisions.sqlite3"
+
+
+def start(host,stop):
+    global ACTIVE
+    if (os.getenv("PATCHTRIAGE_DEPLOYMENT_MODE","local").strip().lower()!="local"
+            or os.getenv("PATCHTRIAGE_MONITOR","1")!="1"
+            or (host not in LOOPBACK and os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")!="1")):
+        return
+    path = feed()
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    monitor.initialize(path)
+    ACTIVE = True
+
+    def changed():
+        for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
+            try:
+                watch.advance(local,path)
+            except Exception as exc:
+                log.warning("Workspace refresh failed: %s",type(exc).__name__)
+
+    def automatic():
+        # Separate from synchronization so a stalled model cannot block KEV.
+        while not stop.wait(30):
+            for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
+                try:
+                    if not local.is_file():
+                        continue
+                    workspace = local.parent.parent.name
+                    assets = targets.load_targets(workspace)
+                    rows = review.project(local,watch.timeline(local,assets))
+                    with monitor.db(local) as c:
+                        c.execute("CREATE TABLE IF NOT EXISTS processed(id TEXT PRIMARY KEY, at TEXT)")
+                    for row in rows:
+                        if not row["latest"] or stop.is_set():
+                            continue
+                        with monitor.db(local) as c:
+                            if c.execute("SELECT 1 FROM processed WHERE id=? AND at=?",
+                                         (row["id"],row["at"])).fetchone():
+                                continue
+                        key = row["cve"]
+                        records = monitor.read(path,key)
+                        if not records:
+                            continue
+                        if not research.propose(local,key,records):
+                            break
+                        if not research.propose(local,key,records,row["exposure"]):
+                            break
+                        with monitor.db(local) as c:
+                            c.execute("INSERT OR REPLACE INTO processed VALUES(?,?)",
+                                      (row["id"],row["at"]))
+                        break
+                except Exception as exc:
+                    log.warning("Automatic review failed: %s",type(exc).__name__)
+
+    if os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1" and os.getenv("PATCHTRIAGE_AGENTS")=="1":
+        threading.Thread(target=automatic,daemon=True).start()
+    threading.Thread(target=feeds.worker,args=(path,stop,changed),daemon=True).start()
+
+
+def register(workspace,target,findings):
+    if not ACTIVE or not workspace or target.get("demo"):
+        return
+    try:
+        watch.capture(private(workspace),feed(),target,findings)
+    except Exception as exc:
+        log.warning("Continuous capture failed: %s",type(exc).__name__)
+
+
+def allowed(handler):
+    return (ACTIVE and os.getenv("PATCHTRIAGE_DEPLOYMENT_MODE","local").strip().lower()=="local"
+            and urlsplit("//"+handler.headers.get("Host","")).hostname in LOOPBACK)
+
+
+def state(workspace,url):
+    params = parse_qs(urlsplit(url).query)
+    page = params.get("page",["0"])[0]
+    page = int(page) if page.isascii() and page.isdigit() and len(page)<6 else 0
+    view = feeds.overview(feed(),query=params.get("q",[""])[0],
+                          source=params.get("source",[""])[0],page=page)
+    assets = targets.load_targets(workspace)
+    local = private(workspace)
+    watch.setup(local)
+    rows = review.project(local,watch.timeline(local,assets))
+    return dict(**view,assets=[dict(name=t["name"],exposure=t.get("system_exposure","unknown"),
+                     kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
+                decisions=rows,activity=research.activity(local),
+                settings=dict(nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),
+                    agents=os.getenv("PATCHTRIAGE_AGENTS")=="1",
+                    automatic=os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1",
+                    provider=os.getenv("PATCHTRIAGE_AI_PROVIDER",""),
+                    daily=os.getenv("PATCHTRIAGE_DAILY_CALLS","10")))
+
+
+def update(workspace,body):
+    local = private(workspace)
+    assets = targets.load_targets(workspace)
+    if body.get("action")=="review":
+        valid = {(t["id"],t.get("input_revision",0)) for t in assets}
+        review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
+                       "automatable" if body.get("auto") else "",body.get("auto",""))
+        return {"ok":True}
+    if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
+        raise ValueError("disabled")
+    key = body["cve"]
+    if not isinstance(key,str) or not monitor.CVE.fullmatch(key):
+        raise ValueError("unknown CVE")
+    context = None
+    if body.get("id"):
+        rows = review.project(local,watch.timeline(local,assets))
+        context = next(r["exposure"] for r in rows if r["latest"] and
+                       r["id"]==body["id"] and r["cve"]==key)
+    notes = research.propose(local,key,monitor.read(feed(),key),context)
+    return {"notes":notes}

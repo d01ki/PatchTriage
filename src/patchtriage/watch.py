@@ -26,6 +26,11 @@ def setup(path):
 def capture(path, feed, target, findings):
     setup(path)
     with db(path) as c:
+        # Existing events are already represented by the full capture below for a fresh workspace.
+        if not c.execute("SELECT 1 FROM watched LIMIT 1").fetchone():
+            with db(feed) as fresh:
+                cursor = fresh.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
+            c.execute("UPDATE progress SET cursor=?", (cursor,))
         c.execute("UPDATE watched SET enabled=0 WHERE target=?", (target["id"],))
         for finding in findings:
             key = next((v for v in [finding.vuln_id,*finding.aliases] if CVE.fullmatch(v)), None)
@@ -55,11 +60,15 @@ def refresh(c, feed, condition, args):
             withdrawn = "kev" not in evidence and (before.get("withdrawn") or
                         "kev" in before.get("evidence",{}))
             if withdrawn:
-                e.in_cisa_kev = True  # retain prior Active pending review
-            if "nvd" in evidence:
+                # Freeze the last historical assessment instead of inventing fresh evidence.
+                # The current refs drop KEV; the snapshot explicitly carries the hold.
+                f = Finding.model_validate(before["inputs"])
+            if not withdrawn and "nvd" in evidence and evidence["nvd"][1].get("status")!="Rejected":
                 refs = evidence["nvd"][1]["poc"]
                 e.exploit_references = sorted(set(e.exploit_references + refs))
             result = assess(f).model_dump(mode="json")
+            if withdrawn:
+                result["supplemental"]["kev"] = False
             inputs = f.model_dump(mode="json",exclude={"first_seen","triage"})
             refs = {k:v[0] for k,v in evidence.items()}
             signature = digest([inputs,refs,TREE, bool(withdrawn)])

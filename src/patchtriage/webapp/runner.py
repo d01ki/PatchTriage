@@ -512,4 +512,6 @@ def run_target(target: dict, backend: str = "rules", use_nvd: bool = True,
     tstore.save_run_artifacts(
         target["id"], result, html, expected_revision,
         expected_source_sha256, workspace_id)
+    from .continuous import register
+    register(workspace_id, target, findings)
     return result

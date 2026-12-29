@@ -5,7 +5,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+import time
 from contextlib import contextmanager
 
 import httpx
@@ -38,6 +38,8 @@ def db(path):
 
 def initialize(path):
     with db(path) as c:
+        if c.execute("PRAGMA user_version").fetchone()[0] > 1:
+            raise ValueError("unsupported intelligence schema")
         c.executescript("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS runs(source TEXT PRIMARY KEY, attempt TEXT, success TEXT,
@@ -102,8 +104,23 @@ def nvd(fetch, since, now):
                 break
             if not data["vulnerabilities"] or offset > total:
                 raise ValueError("missing page")
+            if fetch is not None and getattr(fetch,"rate_limited",False):
+                time.sleep(.7 if key else 6.2)
         start = end
     return rows
+
+
+def backup(path, destination):
+    """Create a consistent private snapshot including committed WAL pages."""
+    import os
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    with db(path) as live, db(destination) as copy:
+        live.backup(copy)
+        if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("invalid backup")
 
 
 def sync(path, source, loader, fetch=get, now=None):

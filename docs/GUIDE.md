@@ -292,7 +292,7 @@ Compose this is the `config` volume mounted at
 The web GUI assigns each browser a random HttpOnly session cookie. Targets,
 uploads, run summaries, and reports are stored in a separate server directory for that
 anonymous session, so one visitor cannot list or open another visitor's data.
-Anonymous session data expires after six hours. Refreshing the page restores
+Public session data expires after six hours. Local monitoring extends inactive workspace retention to 30 days. Refreshing the page restores
 the latest summary. Changing evidence, target context, or vulnerability-level
 SSVC inputs invalidates the old summary and report before another run.
 
@@ -715,3 +715,27 @@ node --test tests/webapp_state.test.cjs  # GUI recovery/queue tests; Node 20+
 patchtriage verify --repeats 25 --output verification_report.json
 ```
 
+
+## Local continuous monitoring
+
+Start with `docker compose up -d --build gui` on the loopback interface. Use the same browser profile and host for each visit. No login. Keep the dashboard private. The public deployment mode does not mount monitor routes. The Compose GUI port is bound to 127.0.0.1. For an offline demonstration use the CLI demo or disable the monitor and use the bundled demo.
+
+1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. GitHub advisories cover seven days initially. EPSS refreshes daily for known NVD/KEV IDs. A fresh installation may need the next EPSS cycle. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed.
+2. Assets opens the original console at /assets. Import a repository, scan or SBOM, set exposure and impact, and run triage. Each successful non-demo run registers the CVE findings resolved by the existing pipeline. Repeat after changing assets or context and to discover newly affected packages. An absent finding is not proof of non-applicability. Archived decisions are not substitutes for fresh scanner runs.
+3. Triage shows per-workspace re-evaluation for existing CVE matches when KEV or NVD evidence changes. It does not rewrite the original report or BOD evaluation. Review reachability with local evidence. Confirming Automatable here affects the monitor snapshot only. Use Assets for enduring overrides and explicit System Exposure. A new asset run replaces the monitor inputs. If KEV disappears, investigate the retained Active result and refresh the underlying asset evidence.
+4. Agent Activity lists up to 100 recent calls. Settings reports configuration and source state. Change environment variables and recreate the GUI container. No API key entry or secret readback in the browser.
+
+|Environment|Meaning|
+|---|---|
+|PATCHTRIAGE_MONITOR=0|Disable the new local service|
+|NVD_API_KEY|Optional NVD header|
+|PATCHTRIAGE_X_ENABLED=1 and X_BEARER_TOKEN|Opt into paid recent search. PATCHTRIAGE_X_LIMIT defaults to 20 results per request, clamped to 10–100. PATCHTRIAGE_X_QUERY changes the query. Partial windows are not complete trends.|
+|PATCHTRIAGE_AGENTS=1|Opt into analyst-triggered structured suggestions. Configure PATCHTRIAGE_AI_PROVIDER, credentials and model as described above.|
+|PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
+|PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
+
+Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+
+Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
+
+Offline checks: `python -m pytest tests -q -m "not network"`, `node --test tests/webapp_state.test.cjs tests/dashboard.test.cjs`, `docker compose config --quiet`.

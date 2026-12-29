@@ -75,12 +75,15 @@ def overview(path, now=None, query="", source="", page=0):
             r["stale"] = not r.get("success") or (
                 now-datetime.fromisoformat(r["success"])).total_seconds() > seconds*2
         success = runs["kev"].get("success")
-        verified = bool(success and runs["kev"]["state"]=="ok" and
+        verified = bool(success and not runs["kev"]["stale"] and runs["kev"]["state"]=="ok" and
                         datetime.fromisoformat(success).astimezone(JST).date() == day)
         sql = (" FROM evidence WHERE current=1 AND (?='' OR source=?) AND "
                "(?='' OR instr(lower(cve),?) OR instr(lower(body),?))")
         q = query[:120].lower()
         args = (source,source,q,q,q)
+        if source=="poc":
+            sql = sql.replace("(?='' OR source=?)","(source='nvd' AND body NOT LIKE '%\"poc\":[]%')")
+            args = (q,q,q)
         total = c.execute("SELECT count(DISTINCT cve)"+sql,args).fetchone()[0]
         keys = c.execute("SELECT cve,max(seen) t"+sql+" GROUP BY cve ORDER BY t DESC,cve "
                          "LIMIT 50 OFFSET ?", (*args,50*page))
@@ -113,6 +116,7 @@ def worker(path, stop, changed, fetch=get):
                     delay = response.headers.get("Retry-After","")
                     retry = int(delay) if delay.isdigit() else 0
                 raise
+        request.rate_limited = True
         ok = sync(path, name, loader, request)
         failures[name] = 0 if ok else min(failures.get(name,0)+1, 9)
         delay = interval if ok else max(retry,min(interval,60*2**failures[name]))
@@ -123,6 +127,11 @@ def worker(path, stop, changed, fetch=get):
             if morning>now:
                 due[name] = min(due[name], morning.timestamp())
 
+    # Respect the NVD interval across GUI restarts. KEV always refreshes on boot.
+    with db(path) as c:
+        for row in c.execute("SELECT source,success FROM runs WHERE success IS NOT NULL"):
+            if row[0]!="kev" and row[0] in sources(path):
+                due[row[0]]=datetime.fromisoformat(row[1]).timestamp()+sources(path)[row[0]][0]
     while not stop.is_set():
         for name,(interval,loader) in sources(path).items():
             if name in active and active[name].is_alive():

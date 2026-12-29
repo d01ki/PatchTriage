@@ -38,6 +38,7 @@ from ..repository import (
 )
 from ..triage.providers import has_ai_configuration, resolve_provider_name
 from .page import INDEX_HTML
+from . import continuous
 from .runner import MAX_WEB_SSVC_INPUTS, public_ai_finding_limit, run_target
 
 MAX_REQUEST_BYTES = int(os.environ.get("PATCHTRIAGE_MAX_REQUEST_BYTES", 20 * 1024 * 1024))
@@ -117,6 +118,10 @@ REQUEST_SOCKET_TIMEOUT_SECONDS = 30
 MAX_PUBLIC_WORKSPACES = 1000
 WORKSPACE_CLEANUP_INTERVAL_SECONDS = 60.0
 _last_workspace_cleanup = float("-inf")
+
+
+def _retention():
+    return 30*86400 if continuous.ACTIVE and not _is_public_mode() else SESSION_TTL_SECONDS
 
 
 def _is_public_mode() -> bool:
@@ -231,7 +236,7 @@ def _prune_terminal_locked(store: dict[str, dict],
     """Drop finished jobs past the session TTL, then all but the newest
     MAX_RETAINED_JOBS. Active jobs are never touched, so no worker is
     orphaned. Callers hold _JOB_LOCK."""
-    cutoff = time.time() - SESSION_TTL_SECONDS
+    cutoff = time.time() - _retention()
     terminal = sorted(
         ((job_id, job) for job_id, job in store.items()
          if job.get("state") not in active_states),
@@ -257,7 +262,7 @@ def _cleanup_expired_workspaces() -> int:
             if job.get("state") in _ACTIVE_STATES
         }
     return tstore.cleanup_workspaces(
-        SESSION_TTL_SECONDS, exclude_workspace_ids=active_workspaces)
+        _retention(), exclude_workspace_ids=active_workspaces)
 
 
 def _maybe_cleanup_expired_workspaces() -> None:
@@ -618,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
                      secure_mode == "auto" and forwarded_proto == "https")
         secure = "; Secure" if is_secure else ""
         return (
-            f"{SESSION_COOKIE}={value}; Path=/; Max-Age={SESSION_TTL_SECONDS}; "
+            f"{SESSION_COOKIE}={value}; Path=/; Max-Age={_retention()}; "
             f"HttpOnly; SameSite=Strict{secure}"
         )
 
@@ -749,6 +754,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/fonts/"):
             return self._send_font(path[len("/fonts/"):])
         workspace = self._workspace()
+        if continuous.allowed(self):
+            if path in ("/", "/monitor"):
+                from .dashboard import PAGE
+                return self._send(PAGE.encode("utf-8"))
+            if path == "/assets":
+                return self._send(INDEX_HTML.replace("<body>", '<body><a href="/">← Overview</a>',1).encode("utf-8"))
+            if path == "/api/monitor":
+                return self._send_json(continuous.state(workspace,self.path))
         if path == "/":
             return self._send(INDEX_HTML.encode("utf-8"))
         if path == "/api/config":
@@ -781,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
                     "executes_repository_code": False,
                 },
                 "data_isolation": "anonymous-session",
-                "retention_hours": SESSION_TTL_SECONDS // 3600,
+                "retention_hours": _retention() // 3600,
                 "limits": {
                     "targets": MAX_TARGETS_PER_SESSION,
                     "source_bytes": MAX_SOURCE_BYTES,
@@ -873,6 +886,14 @@ class Handler(BaseHTTPRequestHandler):
     def _do_POST(self):
         workspace = self._workspace()
         path = self.path.split("?", 1)[0]
+        if path == "/api/monitor" and continuous.allowed(self):
+            if not self.headers.get("Origin") or self.headers.get("X-PatchTriage")!="local":
+                return self._send_json({"error":"same-origin request required"},403)
+            body = self._read_json()
+            try:
+                return self._send_json(continuous.update(workspace,body))
+            except Exception:
+                return self._send_json({"error":"Check settings, evidence and current revision."},400)
         if path == "/api/demo":
             self._read_json()
             existing = next(
@@ -1247,6 +1268,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765,
           open_browser: bool = True) -> None:
     httpd = _BoundedHTTPServer((host, port), Handler)
     stop_sweeper = threading.Event()
+    continuous.start(host,stop_sweeper)
 
     def sweep_expired_workspaces() -> None:
         while not stop_sweeper.wait(10 * 60):
@@ -1262,5 +1284,6 @@ def serve(host: str = "127.0.0.1", port: int = 8765,
     except KeyboardInterrupt:
         print("\nstopping…")
     finally:
+        continuous.ACTIVE = False
         stop_sweeper.set()
         httpd.server_close()
