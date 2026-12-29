@@ -1,0 +1,86 @@
+// Render every page against a hostile feed without browser dependencies.
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const webapp = path.join(__dirname, '../src/patchtriage/webapp');
+const script = '(()=>{' + ['icons.js','ui.js','overview.js','pages.js','console.js']
+  .map(name => fs.readFileSync(path.join(webapp, name), 'utf8')).join('\n') + '})()';
+
+class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.attrs={};this.style={setProperty(){}}}
+  append(...n){this.children.push(...n)}
+  prepend(n){this.children.unshift(n)}
+  replaceChildren(){this.children=[]}
+  setAttribute(k,v){this.attrs[k]=v}
+  matches(){return false}
+  set innerHTML(value){throw Error('HTML interpolation')}
+  get text(){return [this.textContent,...this.children.map(c=>c.text)].join(' ')}
+  all(test){return this.children.flatMap(c=>[...(test(c)?[c]:[]),...c.all(test)])}
+}
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function start(respond, search='', pathname='/') {
+  const nodes={}, requests=[], location={pathname,search,hash:''};
+  const history={pushState(_,__,url){[location.pathname,location.search]=[url.split('?')[0],url.includes('?')?'?'+url.split('?')[1]:'']}};
+  const window={addEventListener(){},history,innerHeight:900};
+  const find=s=>nodes[s]??=new Element(s);
+  const document={createElementNS:(_,t)=>new Element(t),createElement:t=>new Element(t),querySelector:find,
+    querySelectorAll:()=>find('nav').children};
+  const fetch=async(url,options)=>{assert.equal(options,undefined,'no automatic writes');requests.push(url);return respond(url)};
+  vm.runInNewContext(script,{document,location,window,fetch,URLSearchParams,setInterval(){},TARGETS:[],notify(){}});
+  return {nodes,requests,main:find('#monitor main'),status:find('#monitor-status')};
+}
+const ok = body => ({ok:true,json:async()=>body});
+const run = (state='ok',success='2026-01-01T00:00:00Z') => ({source:'nvd',state,success,interval_minutes:120,count:1});
+const sample = () => ({
+  series:{dates:Array.from({length:90},(_,i)=>new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10)),
+    recent:{published:0,kev:0,poc:0},published:Array(90).fill(0),poc:Array(90).fill(1),kev:Array(90).fill(0),x:Array(90).fill(null)},
+  items:[{cve:'CVE-2020-1234',feeds:{kev:{vendor:'v',product:'<script>alert(1)',added:'2026-01-01'}}}],
+  runs:{kev:{...run(),source:'kev'},nvd:run()},total:1,collected:1,kev:1,today:0,yesterday:0,assets:[],decisions:[],activity:[],settings:{}});
+
+test('all views render hostile text without markup and without automatic writes', async () => {
+  const app=start(()=>ok(sample()));await settle();
+  const buttons=app.nodes.nav.children;assert.equal(buttons.length,6);
+  for(const b of buttons){
+    b.onclick();await settle();
+    const name=b.dataset.name;
+    assert.equal(app.nodes['#workspace'].hidden,name!=='Assets');
+    assert.equal(app.nodes['#monitor'].hidden,name==='Assets');
+    assert.equal(b.attrs['aria-current'],'page');
+    if(name!=='Assets')assert.equal(app.main.all(n=>n.tag==='h1')[0].textContent,name);
+    if(name==='Intelligence')assert.ok(app.main.text.includes('<script>alert(1)'));
+  }
+});
+
+test('zero, not collected and failed are shown differently', async () => {
+  const values=async change=>{
+    const data=sample();change(data);const app=start(()=>ok(data));await settle();
+    const card=app.main.all(n=>(n.className||'').startsWith('metric-card'))[0];
+    return card.text;
+  };
+  assert.match(await values(()=>{}),/New CVEs\s+0/);
+  const missing=d=>{d.series.recent.published=null;d.series.published.fill(null)};
+  assert.match(await values(d=>{missing(d);d.runs.nvd=run('pending',null)}),/—.*Not synced yet/s);
+  assert.match(await values(d=>{missing(d);d.runs.nvd=run('HTTP 503',null)}),/—.*Sync failed/s);
+  assert.match(await values(d=>{d.runs.nvd=run('HTTP 503')}),/0.*Sync failed · cached/s);
+});
+
+test('a failed request shows an error with a retry', async () => {
+  const app=start(()=>({ok:false,status:500}));await settle();
+  assert.match(app.main.text,/Unable to load this page/);assert.match(app.main.text,/Retry/);
+});
+
+test('detail page links web URLs only and explains the decision', async () => {
+  const point=key=>({key,label:'Active',source:'CISA KEV',confidence:'high',evidence:['e'],confirm:false});
+  const row={id:'f1',at:'2026-01-01T00:00:00Z',cve:'CVE-2020-1234',latest:true,decision:'Immediate',kev:true,poc:true,package:'<b>p',version:'1',
+    target:'a',target_id:'t',exposure:'open',reach:'unknown',code_path:'unknown',missing:[],reason:['kev'],path:'E:Active',tree:'t',review:true,
+    points:['exploitation','system_exposure','automatable','human_impact'].map(point)};
+  const detail={cve:row.cve,feeds:{nvd:{description:'d',status:'s',evidence_id:'h',url:'https://nvd.nist.gov/x',poc:['javascript:alert(1)']}},
+    decisions:[row],knowledge:[],settings:{}};
+  const app=start(url=>ok(url.startsWith('/api/vulnerability')?detail:sample()),'?cve=CVE-2020-1234&finding=f1','/vulnerability');await settle();await settle();
+  assert.ok(app.requests.includes('/api/vulnerability?cve=CVE-2020-1234'));
+  assert.match(app.main.text,/Why Immediate\?/);assert.match(app.main.text,/javascript:alert/);
+  assert.deepEqual(app.main.all(n=>n.tag==='a').map(a=>a.href),['https://nvd.nist.gov/x']);
+});

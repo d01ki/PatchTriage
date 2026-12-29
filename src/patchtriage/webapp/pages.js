@@ -1,0 +1,287 @@
+// Intelligence, Triage, vulnerability detail, Agent Activity and Settings.
+const filters={q:'',source:'',page:0}
+const triageFilter={decision:'',review:'',q:'',page:0}
+const PAGE_SIZE=25
+const sourceNames={kev:'CISA KEV',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB',github:'GitHub Advisory',epss:'FIRST EPSS',x:'X'}
+const title=s=>s.charAt(0).toUpperCase()+s.slice(1)
+
+function openTriage(next){
+ Object.assign(triageFilter,{decision:'',review:'',q:'',page:0},next)
+ navigate('Triage')
+}
+const openFinding=row=>visit('/vulnerability?cve='+encodeURIComponent(row.cve)+'&finding='+encodeURIComponent(row.id))
+const openCve=cve=>visit('/vulnerability?cve='+encodeURIComponent(cve))
+function runTriage(){
+ navigate('Assets')
+ const ready=TARGETS.filter(t=>t.source_file)
+ if(ready.length){if(!$('#runall').disabled)$('#runall').click()}
+ else if(!TARGETS.length)$('#new-target').click()
+ else notify('Attach an SBOM or scan to run triage.')
+}
+
+/* Intelligence ------------------------------------------------------------ */
+function intelligence(data){
+ pageHeader('Intelligence',data)
+ const kev=data.runs.kev,strip=el(root,'div',null,'stats')
+ const stat=(label,value,note)=>{const s=el(strip,'div',null,'stat');el(s,'span',label);el(s,'strong',fmt(value),'num');if(note)el(s,'small',note)}
+ stat('Collected CVEs',data.collected)
+ stat('KEV catalog',kev.success?data.kev:null,kev.success?'':feedState(kev).text)
+ stat('Added to KEV today',kev.success?data.today:null,data.verified?'Verified after 08:00 JST':'08:00 JST check pending')
+ stat('Added to KEV yesterday',kev.success?data.yesterday:null)
+ const box=panel(root,null,{cls:'list'}),form=el(box,'form',null,'toolbar')
+ const search=el(form,'label',null,'search');icon(search,'search',18)
+ const input=el(search,'input');input.type='search';input.placeholder='Search CVEs, products or aliases';input.value=filters.q
+ input.setAttribute('aria-label','Search')
+ const apply=()=>{filters.q=input.value.trim();filters.page=0;refresh()}
+ select(form,[['','All sources'],['poc','Public PoC'],...Object.entries(sourceNames)],'Source',filters.source,v=>{filters.source=v;apply()})
+ const go=button(form,'Search',null);go.type='submit';go.onclick=null
+ form.onsubmit=e=>{e.preventDefault();apply()}
+ el(form,'span',plural(data.total,'record'),'count num')
+ if(!data.items.length){
+  const collected=Object.values(data.runs).some(r=>r.success)
+  emptyState(box,'inbox',collected?'No matching records':'Nothing collected yet',
+   collected?'Try another CVE, product or source.':'Collectors run in the background. Check their status in Settings.',
+   collected?[['Clear filters',()=>{Object.assign(filters,{q:'',source:'',page:0});refresh()}]]:[['Open Settings',()=>navigate('Settings')]])
+  return
+ }
+ table(box,['Vulnerability','Description','Signals','CVSS','EPSS','Published'],data.items,(item,[id,text,signals,cvss,epss,published])=>{
+  const f=item.feeds
+  idButton(id,item.cve,()=>openCve(item.cve))
+  const product=[f.kev?.vendor,f.kev?.product||f.cve?.product].filter(Boolean).join(' ')
+  if(product)el(text,'strong',product)
+  el(text,'span',f.kev?.title||f.cve?.title||f.github?.title||f.nvd?.description||'No description collected','clip')
+  if(f.kev)badge(signals,'KEV','red')
+  if(f.nvd?.poc?.length||f.exploitdb?.poc?.length)badge(signals,'PoC','blue')
+  if(f.x&&f.x.today>f.x.previous)badge(signals,'Trending','purple')
+  if(!signals.children.length)el(signals,'span','—','quiet')
+  el(cvss,'span',f.nvd?.cvss==null?'—':f.nvd.cvss.toFixed(1),'num')
+  el(epss,'span',f.epss?(100*f.epss.score).toFixed(1)+'%':'—','num')
+  el(published,'span',f.nvd?.published?fullDate(f.nvd.published.slice(0,10)):f.kev?'KEV '+fullDate(f.kev.added):'—','num')
+ },item=>openCve(item.cve)).className='intel'
+ pager(box,filters.page,50,data.total,p=>{filters.page=p;refresh()})
+}
+
+/* Triage ------------------------------------------------------------------ */
+function triage(data,latest){
+ const tools=pageHeader('Triage',data)
+ button(tools,'Run triage',runTriage,{symbol:'play',kind:'primary run'})
+ const chips=el(root,'div',null,'outcomes')
+ const chip=(label,count,color,on,pick)=>{
+  const b=el(chips,'button',null,'outcome-chip');b.type='button';b.onclick=pick
+  b.setAttribute('aria-pressed',on)
+  dotLabel(b,label,color);el(b,'strong',fmt(count),'num')
+ }
+ const update=change=>{Object.assign(triageFilter,{page:0},change);render(data)}
+ priorities.forEach((label,i)=>{const on=triageFilter.decision===label
+  chip(label,latest.filter(r=>r.decision===label).length,palette[i],on,()=>update({decision:on?'':label}))})
+ const reviewing=triageFilter.review==='review'
+ chip('Needs review',latest.filter(r=>r.review).length,'var(--orange)',reviewing,()=>update({review:reviewing?'':'review'}))
+ const box=panel(root,null,{cls:'list'})
+ if(!latest.length){
+  emptyState(box,'inbox','No monitored findings yet','Register an asset, attach its SBOM and run triage. Offline demo results stay in Assets.',[['Open Assets',()=>navigate('Assets')]])
+  return
+ }
+ const form=el(box,'form',null,'toolbar'),search=el(form,'label',null,'search');icon(search,'search',18)
+ const input=el(search,'input');input.type='search';input.placeholder='Filter by CVE, product or asset';input.value=triageFilter.q
+ input.setAttribute('aria-label','Filter findings')
+ form.onsubmit=e=>{e.preventDefault();update({q:input.value.trim()})}
+ input.onchange=()=>update({q:input.value.trim()})
+ select(form,[['','All decisions'],...priorities.map(p=>[p,p])],'Decision',triageFilter.decision,v=>update({decision:v}))
+ select(form,[['','All review states'],['review','Needs review'],['confirmed','Confirmed']],'Review status',triageFilter.review,v=>update({review:v}))
+ const q=triageFilter.q.toLowerCase()
+ const rows=latest.filter(r=>(!triageFilter.decision||r.decision===triageFilter.decision)&&
+  (!triageFilter.review||r.review===(triageFilter.review==='review'))&&
+  (!q||[r.cve,r.package,r.target].some(v=>v.toLowerCase().includes(q))))
+ el(form,'span',plural(rows.length,'finding'),'count num')
+ if(!rows.length){
+  emptyState(box,'inbox','No matching findings','Change or clear the filters.',[['Clear filters',()=>update({decision:'',review:'',q:''})]])
+  return
+ }
+ findingTable(box,rows.slice(triageFilter.page*PAGE_SIZE,(triageFilter.page+1)*PAGE_SIZE),true)
+ pager(box,triageFilter.page,PAGE_SIZE,rows.length,p=>{triageFilter.page=p;render(data);$('#monitor').scrollTop=0})
+}
+
+/* Vulnerability detail ------------------------------------------------------ */
+const pointNames={exploitation:'Exploitation',system_exposure:'System exposure',automatable:'Automatable',human_impact:'Human impact',mission_impact:'Mission impact',safety_impact:'Safety impact'}
+function vulnerability(data){
+ const f=data.feeds,known=Object.keys(f).length>0
+ const latest=data.decisions.filter(r=>r.latest).sort(byPriority)
+ const row=latest.find(r=>r.id===new URLSearchParams(location.search).get('finding'))||latest[0]
+ const crumbs=el(root,'nav',null,'crumbs');crumbs.setAttribute('aria-label','Breadcrumb')
+ const origin=/finding=/.test(location.search)?'Triage':'Intelligence'
+ button(crumbs,origin,()=>navigate(origin),{symbol:'left',kind:'link'})
+ const head=el(root,'div',null,'page-header')
+ const heading=el(head,'div',null,'detail-title');el(heading,'h1',data.cve)
+ const signals=el(heading,'div',null,'row')
+ if(f.kev)badge(signals,'KEV','red')
+ if(f.nvd?.poc?.length||f.exploitdb?.poc?.length||row?.poc)badge(signals,'PoC','blue')
+ if(f.nvd?.cvss!=null)badge(signals,'CVSS '+f.nvd.cvss.toFixed(1))
+ if(f.epss)badge(signals,'EPSS '+(100*f.epss.score).toFixed(1)+'%')
+ if(row)decisionBadge(signals,row.decision)
+ const tools=el(head,'div',null,'tools');button(tools,'Refresh',refresh,{symbol:'refresh'})
+ if(!known&&!row){
+  emptyState(panel(root),'search','No record of '+data.cve,'It is not in the collected intelligence or in any monitored asset.',[['Back to Intelligence',()=>navigate('Intelligence')]])
+  return
+ }
+ const summary=f.kev?.description||f.nvd?.description||f.cve?.title||f.github?.title
+ if(summary)el(root,'p',summary,'lead')
+ const grid=el(root,'div',null,'detail'+(row?'':' single')),main=el(grid,'div'),side=row?el(grid,'div'):null
+ if(row){why(main,row);affected(side,latest,row);review(side,row);history(side,data.decisions.filter(r=>r.id===row.id))}
+ intelligenceCard(main,data)
+ if(data.settings.agents)agentCard(main,data,row)
+}
+function why(parent,row){
+ const box=panel(parent,'Why '+row.decision+'?',{scope:row.package+' '+row.version+' on '+row.target})
+ const flow=el(box,'ol',null,'points')
+ for(const p of row.points.slice(0,4)){
+  const item=el(flow,'li',null,'point'+(p.confirm?' assumed':''))
+  el(item,'span',pointNames[p.key]);el(item,'strong',p.label)
+  el(item,'small',p.confirm?'Needs confirmation':title(p.confidence)+' confidence')
+ }
+ const result=el(flow,'li',null,'point result');el(result,'span','SSVC decision');decisionBadge(result,row.decision)
+ el(box,'code',row.path,'route')
+ el(box,'p','Decided by the SSVC Deployer table ('+row.tree+'). AI suggestions never change it.','quiet')
+ const list=el(box,'dl',null,'facts')
+ for(const p of row.points){
+  el(list,'dt',pointNames[p.key])
+  const dd=el(list,'dd');el(dd,'strong',p.label);el(dd,'span',p.source)
+  for(const note of p.evidence)el(dd,'small',note)
+ }
+ if(row.withdrawn)el(box,'p','This CVE is no longer in the KEV catalog. The earlier Active assessment is held until an analyst confirms it.','notice')
+}
+function affected(parent,rows,selected){
+ const box=panel(parent,'Affected assets',{scope:fmt(rows.length)})
+ for(const r of rows){
+  const item=el(box,'button',null,'asset-row');item.type='button'
+  item.setAttribute('aria-pressed',r.id===selected.id);item.onclick=()=>openFinding(r)
+  const text=el(item,'span');el(text,'strong',r.target);el(text,'small',r.package+' '+r.version+' · exposure '+r.exposure)
+  decisionBadge(item,r.decision)
+ }
+ button(box,'Open in Assets',()=>openAsset(selected.target_id),{trailing:'arrow',kind:'link'})
+}
+function review(parent,row){
+ const box=panel(parent,'Review',{scope:row.review?'Needs review':'Confirmed'})
+ if(row.missing.length)el(box,'p','Unconfirmed inputs: '+row.missing.map(k=>(pointNames[k]||k).toLowerCase()).join(', ')+'. Conservative defaults apply until then.','notice')
+ if(row.evidence)el(box,'p','Recorded '+stamp(row.reviewed_at)+': '+row.evidence)
+ const form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''}
+ const field=(label,key,options)=>{
+  const wrap=el(form,'div',null,'field');el(wrap,'span',label)
+  select(wrap,options,label,values[key],v=>{values[key]=v})
+ }
+ field('Reachability','reach',Object.entries(reaches).map(([k,[label]])=>[k,label]))
+ field('Code path','code',[['unknown','Unknown'],['called','Function called'],['not_called','No call observed']])
+ field('Automatable','auto',[['','Keep current value'],['yes','Yes'],['no','No']])
+ const wrap=el(form,'label',null,'field');el(wrap,'span','Evidence')
+ const input=el(wrap,'input');input.placeholder='Trace, configuration or ticket (required)';input.required=true;input.maxLength=500
+ const save=button(form,'Confirm and reassess',null,{kind:'primary'});save.type='submit';save.onclick=null
+ const problem=el(form,'p',null,'form-error');problem.setAttribute('role','alert')
+ el(box,'p','Can external input reach the affected function? A WAF alone is not sufficient evidence. System exposure is edited in Assets.','quiet')
+ form.onsubmit=async e=>{
+  e.preventDefault();save.disabled=true;problem.textContent=''
+  try{
+   await send({action:'review',id:row.id,at:row.at,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto})
+   notify('Review saved. The decision was recalculated.');refresh()
+  }catch(err){problem.textContent=err.message;save.disabled=false}
+ }
+}
+function history(parent,rows){
+ const box=panel(parent,'Decision history',{scope:fmt(rows.length)}),list=el(box,'ol',null,'history')
+ const reasons={kev:'KEV',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB','asset / analyst':'asset context or analyst input'}
+ for(const r of rows){
+  const item=el(list,'li',null,r.latest?'':'previous');decisionBadge(item,r.decision)
+  el(item,'span',stamp(r.at));el(item,'small','Changed by '+r.reason.map(k=>reasons[k]||k).join(', '))
+  el(item,'code',r.path)
+ }
+}
+function intelligenceCard(parent,data){
+ const box=panel(parent,'Public intelligence',{scope:'Global'}),entries=Object.entries(data.feeds)
+ if(!entries.length){el(box,'p','No public record has been collected for this CVE yet.','quiet');return}
+ const facts={kev:v=>[v.vendor+' '+v.product,'Added '+v.added],nvd:v=>[v.status,v.published&&'Published '+fullDate(v.published.slice(0,10))],
+  epss:v=>[(100*v.score).toFixed(2)+'% exploitation probability','As of '+v.date],
+  x:v=>[fmt(v.today)+' posts in 24 hours',fmt(v.previous)+' in the preceding 24 hours',v.partial&&'partial sample'],
+  github:v=>[v.alias,v.title],cve:v=>[v.product,v.title],exploitdb:v=>[v.poc.length?plural(v.poc.length,'public exploit'):'No public exploit listed']}
+ for(const [name,v] of entries){
+  const item=el(box,'section',null,'record');el(item,'h3',sourceNames[name]||name)
+  const body=el(item,'div')
+  el(body,'p',(facts[name]?.(v)||[]).filter(Boolean).join(' · '))
+  if(v.names?.length)el(body,'p','Also known as '+v.names.join(', '))
+  if(name==='nvd'&&v.description)el(body,'p',v.description)
+  for(const url of new Set([name==='x'||name==='epss'||name==='exploitdb'?'':v.url,...(v.poc||[])].filter(Boolean)))link(body,url)
+  el(body,'small','Evidence '+String(v.evidence_id).slice(0,12)).title=v.evidence_id
+ }
+}
+function agentCard(parent,data,row){
+ const box=panel(parent,'AI research',{scope:'Unconfirmed suggestions'})
+ for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · '+k.evidence)
+ const actions=el(box,'div',null,'row'),out=el(box,'div')
+ const run=(label,payload)=>button(actions,label,async e=>{
+  const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet')
+  try{
+   const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
+   if(!r.notes.length)el(out,'p','No valid suggestion. Check the budget and Agent Activity.','quiet')
+   for(const n of r.notes)note(out,n)
+  }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
+ },{symbol:'sparkles'})
+ run('Research product',{})
+ if(row)run('Suggest assessment',{id:row.id})
+}
+function note(parent,n){
+ const box=el(parent,'div',null,'note')
+ el(box,'strong',n.field.replaceAll('_',' ')+': '+n.value);badge(box,n.confidence+' confidence')
+ el(box,'p','Assumptions: '+n.assumptions);el(box,'p','Missing: '+n.missing)
+ el(box,'small','Evidence: '+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', '))
+}
+
+/* Agent Activity ------------------------------------------------------------ */
+function agentActivity(data){
+ pageHeader('Agent Activity',data)
+ const s=data.settings,box=panel(root,'Requests',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
+ if(!data.activity.length){
+  emptyState(box,'sparkles',s.agents?'No agent activity yet':'AI agents are off',
+   s.agents?'Open a vulnerability in Intelligence to research the product.':'Collection, matching and SSVC decisions work without AI. Settings lists what would be shared.',
+   [[s.agents?'Open Intelligence':'Open Settings',()=>navigate(s.agents?'Intelligence':'Settings')]])
+  return
+ }
+ for(const r of data.activity){
+  const d=el(box,'details',null,'log'),head=el(d,'summary')
+  el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status,r.status==='ok'?'green':'orange');el(head,'span',stamp(r.at),'quiet')
+  el(d,'p',r.provider+' · '+r.model+' · prompt '+r.version+' · estimated cost '+(r.cost_usd==null?'unknown':'USD '+r.cost_usd),'quiet')
+  for(const n of JSON.parse(r.answer))note(d,n)
+ }
+}
+
+/* Settings ------------------------------------------------------------------ */
+function settings(data){
+ pageHeader('Settings',data)
+ const box=panel(root,'Collectors',{scope:'Public sources',cls:'list'}),s=data.settings
+ const order=Object.keys(sourceNames),runs=Object.values(data.runs).sort((a,b)=>order.indexOf(a.source)-order.indexOf(b.source))
+ table(box,['Source','Status','Interval','Records in last run','Last success',''],runs,(r,[name,state,interval,count,last,test])=>{
+  el(name,'strong',sourceNames[r.source]||r.source)
+  const [text,color]=!r.interval_minutes?['Off','var(--grey)']:r.state==='pending'?['Not synced yet','var(--grey)']:
+   r.state!=='ok'?['Failed ('+r.state+')','var(--red)']:r.stale?['Out of date','var(--amber)']:['Up to date','var(--green)']
+  dotLabel(state,text,color)
+  const m=r.interval_minutes;el(interval,'span',!m?'—':m<60?m+' min':m%1440?m/60+' h':m/1440+' day')
+  el(count,'span',r.success?fmt(r.count):'—','num');el(last,'span',stamp(r.success))
+  if(['kev','nvd'].includes(r.source)){
+   const b=button(test,'Test connection',async()=>{
+    b.disabled=true;out.textContent='Testing…'
+    try{out.textContent=(await send({action:'check',source:r.source})).ok?'Connected':'Invalid response'}
+    catch{out.textContent='Connection failed'}finally{b.disabled=false}
+   },{kind:'small'})
+   b.setAttribute('aria-label',r.source.toUpperCase()+' connection test')
+   const out=el(test,'span',null,'quiet');out.setAttribute('role','status')
+  }
+ })
+ if(!runs.some(r=>r.source==='x'))el(box,'p','X is off. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget to collect trends.','quiet')
+ const pair=el(root,'div',null,'pair')
+ const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
+ const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
+ line('NVD API key',s.nvd?'Configured':'Not set','Optional. Raises the NVD request limit.')
+ line('X',s.x?'On':'Off','The maximum query cost is reserved before each request.')
+ line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser':'Nothing is sent to an AI provider.')
+ const privacy=panel(pair,'Local workspace')
+ el(privacy,'p','No sign-in. The console listens on this computer only, and browser data expires after 30 days of inactivity.')
+ el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')
+ el(privacy,'p','Settings come from environment variables. Restart the GUI after a change; secret values are never displayed.')
+ button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
+}

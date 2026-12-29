@@ -244,10 +244,10 @@ SSVC produces a categorical deployment decision, not a numerical risk score.
 The day targets are PatchTriage workflow defaults; they are not additional
 CERT/CC decision values. Organizations should map them to their own policy.
 
-The GUI opens with **Patch what matters first.** and an introduction to the
-decision model. Choose **Open workspace** or try the offline demo to begin.
-**Overview** returns to the introduction; refreshing `#workspace` keeps the
-workspace open with its saved results.
+The local GUI opens on **Overview**. Choose **Assets** in the sidebar, then add a
+target or run the offline demo; saved results stay there after a refresh. Public
+mode, and `PATCHTRIAGE_MONITOR=0`, open with the introduction **Patch what
+matters first.** instead; there, choose **Open workspace**.
 
 The desktop workspace keeps the target list and totals on the left and the selected result on
 the right. At typical laptop viewport sizes (1280×720 and 1366×768), the demo's
@@ -292,7 +292,7 @@ Compose this is the `config` volume mounted at
 The web GUI assigns each browser a random HttpOnly session cookie. Targets,
 uploads, run summaries, and reports are stored in a separate server directory for that
 anonymous session, so one visitor cannot list or open another visitor's data.
-Anonymous session data expires after six hours. Refreshing the page restores
+Public session data expires after six hours. Local monitoring extends inactive workspace retention to 30 days. Refreshing the page restores
 the latest summary. Changing evidence, target context, or vulnerability-level
 SSVC inputs invalidates the old summary and report before another run.
 
@@ -715,3 +715,41 @@ node --test tests/webapp_state.test.cjs  # GUI recovery/queue tests; Node 20+
 patchtriage verify --repeats 25 --output verification_report.json
 ```
 
+
+## Local continuous monitoring
+
+Start with `docker compose up -d --build gui` on the loopback interface. Use the same browser profile and host for each visit. No login. Keep the dashboard private. The public deployment mode does not mount monitor routes. The Compose GUI port is bound to 127.0.0.1. For an offline demonstration use the CLI demo or disable the monitor and use the bundled demo.
+
+1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. NVD publications of the last 90 days are added once for the activity chart; if that request fails, the normal window is still saved and the history is retried. GitHub advisories cover seven days initially. CVE records (hourly) and Exploit-DB search metadata (six-hourly) rotate through up to 20 public IDs per run. They are partial samples, not a full mirror. EPSS refreshes daily for known NVD/KEV IDs. EPSS, CVE and Exploit-DB wait for public IDs on first launch. Newly added IDs may need the next cycle. KEV daily counts stay unconfirmed until a successful refresh at or after 08:00 JST. First detections include the initial import. Search recognizes compact forms of explicit nicknames such as “aka Demo-Bug” via “demobug”. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed. On Overview a dash means not collected and `0` means collected with no match; a failed source is labelled. **Last 24 hours** uses exact times for NVD; KEV and Exploit-DB publish dates only, so both dates the window touches are included. A public PoC counts on the day its first reference appeared: the Exploit-DB publication date, or the day an NVD reference was first observed. Charts use JST days, and today's point is incomplete. Select a finding to open `/vulnerability?cve=…` with its SSVC rationale, evidence, review form and decision history.
+2. Assets opens the workspace directly at /assets. The shared navigation keeps the selected target and running jobs in place. Use the browser history to return to Intelligence or Triage. Import a repository, scan or SBOM, set exposure and impact, and run triage. Each successful non-demo run registers the CVE findings resolved by the existing pipeline. Repeat after changing assets or context and to discover newly affected packages. An absent finding is not proof of non-applicability. Archived decisions are not substitutes for fresh scanner runs.
+3. Triage shows per-workspace re-evaluation for existing CVE matches when KEV or NVD evidence changes. It does not rewrite the original report or BOD evaluation. Record network reachability and code invocation independently with local evidence. Neither changes SSVC automatically. Confirming Automatable here affects the monitor snapshot only. Use Assets for enduring overrides and explicit System Exposure. A new asset run replaces the monitor inputs. If KEV disappears, investigate the retained Active result and refresh the underlying asset evidence.
+4. Agent Activity lists up to 100 recent calls. Settings reports configuration and source state. KEV and NVD connection tests use the fixed upstream endpoints without updating cursors. Intelligence displays prior placement hypotheses for an exact KEV vendor/product pair for 30 days, with version applicability unconfirmed. Change environment variables and recreate the GUI container. No API key entry or secret readback in the browser.
+
+|Environment|Meaning|
+|---|---|
+|PATCHTRIAGE_MONITOR=0|Disable the new local service|
+|NVD_API_KEY|Optional NVD header|
+|PATCHTRIAGE_X_ENABLED=1 and X_BEARER_TOKEN|Opt into paid recent search. PATCHTRIAGE_X_LIMIT defaults to 20 results per request, clamped to 10–100. PATCHTRIAGE_X_QUERY changes the query. Partial windows are not complete trends.|
+|PATCHTRIAGE_X_POST_USD and PATCHTRIAGE_X_DAILY_USD|Required for X. Enter a conservative USD price per post and daily cap as positive decimals. Each request reserves the maximum number of results before sending. Reservations persist across restarts and timeouts until midnight UTC. Check actual billing with the provider.|
+|PATCHTRIAGE_INPUT_USD_PER_MILLION and PATCHTRIAGE_OUTPUT_USD_PER_MILLION|Agent Activity estimates USD from reported token counts and these two rates at call time. Cached tokens use the same input rate. Missing prices or usage appear as unknown.|
+|PATCHTRIAGE_AGENTS=1|Opt into analyst-triggered structured suggestions. Configure PATCHTRIAGE_AI_PROVIDER, credentials and model as described above.|
+|PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
+|PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
+
+Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+
+Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
+
+Offline checks: `python -m pytest tests -q -m "not network"`, `node --test tests/webapp_state.test.cjs tests/dashboard.test.cjs`, `docker compose config --quiet`.
+
+
+For the browser smoke test, install Playwright in the test environment and run
+`python -m playwright install chromium`. Start the local GUI on port 8765 and run
+`python tests/browser_monitor.py`. Add `--live` to exercise both connection buttons.
+This uses a fresh browser profile. The monitor continues its normal background sync.
+
+Run `python tests/browser_visual.py` for every screen, layout and state with fixture data
+(`--shots DIR` keeps screenshots).
+Run `python tests/browser_replay.py` with an editable install to replay an old CVE
+entering KEV twice, inspect the Active path and submit a review in Chromium.
+This test runs its own loopback server with temporary storage and fixture data.

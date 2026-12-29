@@ -149,6 +149,7 @@ class AnthropicProvider:
 
     def complete(self, *, model: str, system_prompt: str, payload: str,
                  tool: dict) -> dict:
+        self.usage = None
         response = self.client.messages.create(
             model=model,
             max_tokens=1024,
@@ -161,6 +162,10 @@ class AnthropicProvider:
             tools=[tool],
             tool_choice={"type": "tool", "name": tool["name"]},
         )
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            self.usage = (usage.input_tokens + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
+                          + (getattr(usage, "cache_read_input_tokens", 0) or 0), usage.output_tokens)
         for block in response.content:
             if block.type == "tool_use" and block.name == tool["name"]:
                 return dict(block.input)
@@ -222,6 +227,7 @@ class OpenAICompatibleProvider:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
+        self.usage = None
         response = self.client.post(
             f"{self.base_url}/chat/completions",
             headers=headers,
@@ -229,7 +235,11 @@ class OpenAICompatibleProvider:
         )
         response.raise_for_status()
         try:
-            message = response.json()["choices"][0]["message"]
+            result = response.json()
+            message = result["choices"][0]["message"]
+            usage = result.get("usage")
+            if isinstance(usage, dict):
+                self.usage = (usage.get("prompt_tokens"), usage.get("completion_tokens"))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise RuntimeError(
                 "OpenAI-compatible endpoint returned an invalid response"
