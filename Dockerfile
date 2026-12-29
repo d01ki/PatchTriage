@@ -25,7 +25,6 @@ LABEL org.opencontainers.image.title="PatchTriage" \
       org.opencontainers.image.description="Evidence-driven patch triage with deterministic SSVC decisions and audited AI explanations" \
       org.opencontainers.image.source="https://github.com/d01ki/PatchTriage" \
       org.opencontainers.image.licenses="Apache-2.0"
-COPY --from=build /install /usr/local
 COPY --from=osv-scanner /osv-scanner /usr/local/bin/osv-scanner
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates git nodejs npm \
@@ -36,6 +35,7 @@ RUN apt-get update \
        /home/patchtriage/.config/patchtriage \
     && chown -R patchtriage:patchtriage /out /home/patchtriage \
     && chmod 700 /home/patchtriage/.config/patchtriage
+COPY --from=build /install /usr/local
 # /work stays root-owned: the entrypoint reads its owner to find the clone's
 # user, and an unmounted /work must not look like a user's folder.
 # Pre-creating + chowning the cache/config dirs means Docker initializes the

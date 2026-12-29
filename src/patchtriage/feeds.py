@@ -4,7 +4,7 @@ import os
 import time
 from datetime import datetime, timedelta
 
-from .monitor import UTC, JST, db, sync, kev, nvd, get, CVE
+from .monitor import UTC, JST, db, sync, kev, nvd, get, CVE, name_key
 
 
 def epss(path):
@@ -23,11 +23,35 @@ def epss(path):
     return load
 
 
-def social(fetch, since, now):
-    import re
+class XBudgetExceeded(ValueError):
+    pass
+
+
+def paid_search(path):
+    def load(fetch, since, now):
+        from decimal import Decimal
+        from .pricing import rate
+        limit = min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT", "20"))))
+        charge = rate("X_POST_USD") * limit
+        cap = rate("X_DAILY_USD")
+        day = now.astimezone(UTC).date().isoformat()
+        # Reserve the full response before I/O, including ambiguous timeouts.
+        with db(path) as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("CREATE TABLE IF NOT EXISTS x_budget(day TEXT PRIMARY KEY, usd TEXT)")
+            row = c.execute("SELECT usd FROM x_budget WHERE day=?", (day,)).fetchone()
+            total = charge + (Decimal(row[0]) if row else 0)
+            if not charge or total > cap:
+                raise XBudgetExceeded("X budget")
+            c.execute("INSERT OR REPLACE INTO x_budget VALUES(?,?)", (day, str(total)))
+        return social(fetch, since, now, limit)
+    return load
+
+
+def social(fetch, since, now, limit=None):
     posts = {}
     url = "https://api.x.com/2/tweets/search/recent"
-    limit = min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT", "20"))))
+    limit = limit or min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT", "20"))))
     query = os.getenv("PATCHTRIAGE_X_QUERY", '"CVE" -is:retweet')
     data = fetch(url, headers={"Authorization": "Bearer " + os.environ["X_BEARER_TOKEN"]},
                  params={"query":query, "max_results":limit, "tweet.fields":"created_at",
@@ -38,7 +62,7 @@ def social(fetch, since, now):
         age = now - datetime.fromisoformat(post["created_at"].replace("Z","+00:00"))
         for key in CVE.findall(post["text"].upper()):
             posts.setdefault(key, [set(),set()])[int(age >= timedelta(days=1))].add(post["id"])
-    return {k:dict(today=len(a), previous=len(b), partial=bool(data["meta"].get("next_token")),
+    return {k:dict(today=len(a), previous=len(b), partial=bool(data["meta"].get("next_token") or len(data.get("data", [])) >= limit),
                    url=url) for k,(a,b) in posts.items()}
 
 
@@ -98,7 +122,7 @@ def sources(path):
     jobs["cve"] = (3600,metadata(path,"cve"))
     jobs["exploitdb"] = (21600,metadata(path,"exploitdb"))
     if os.getenv("X_BEARER_TOKEN") and os.getenv("PATCHTRIAGE_X_ENABLED") == "1":
-        jobs["x"] = (1800,social)
+        jobs["x"] = (1800,paid_search(path))
     return jobs
 
 
@@ -109,11 +133,12 @@ def overview(path, now=None, query="", source="", page=0):
         runs = {r["source"]:dict(r) for r in c.execute("SELECT * FROM runs")}
         for name,(seconds,_) in sources(path).items():
             r = runs.setdefault(name,dict(source=name,state="pending"))
+            r["interval_minutes"] = seconds // 60
             r["stale"] = not r.get("success") or (
                 now-datetime.fromisoformat(r["success"])).total_seconds() > seconds*2
         success = runs["kev"].get("success")
         verified = bool(success and not runs["kev"]["stale"] and runs["kev"]["state"]=="ok" and
-                        datetime.fromisoformat(success).astimezone(JST).date() == day)
+                        datetime.fromisoformat(success) >= datetime.combine(day, datetime.min.time(), JST) + timedelta(hours=8))
         sql = (" FROM evidence WHERE current=1 AND (?='' OR source=?) AND "
                "(?='' OR instr(lower(cve),?) OR instr(lower(body),?))")
         q = query[:120].lower()
@@ -121,6 +146,9 @@ def overview(path, now=None, query="", source="", page=0):
         if source=="poc":
             sql = sql.replace("(?='' OR source=?)","(source IN ('nvd','exploitdb') AND body NOT LIKE '%\"poc\":[]%')")
             args = (q,q,q)
+        if name_key(q) and name_key(q) != q:
+            sql = sql.replace("instr(lower(body),?)", "instr(lower(body),?) OR instr(json_extract(body,'$.name_keys'),?)")
+            args += (name_key(q),)
         total = c.execute("SELECT count(DISTINCT cve)"+sql,args).fetchone()[0]
         keys = c.execute("SELECT cve,max(seen) t"+sql+" GROUP BY cve ORDER BY t DESC,cve "
                          "LIMIT 50 OFFSET ?", (*args,50*page))
@@ -129,11 +157,24 @@ def overview(path, now=None, query="", source="", page=0):
             record = {s:dict(json.loads(body),evidence_id=h) for s,body,h in c.execute(
                 "SELECT source,body,hash FROM evidence WHERE current=1 AND cve=?", (key,))}
             items.append(dict(cve=key,seen=seen,feeds=record))
+        midnight = datetime.combine(day, datetime.min.time(), JST).astimezone(UTC)
+        detected = c.execute("SELECT count(*) FROM (SELECT cve FROM evidence WHERE source='kev' "
+                             "GROUP BY cve HAVING min(seen)>=? AND min(seen)<=?)",
+                             (midnight.isoformat(), now.isoformat())).fetchone()[0]
         kev_dates = [json.loads(r[0])["added"] for r in c.execute(
             "SELECT body FROM evidence WHERE source='kev' AND current=1")]
-    return dict(items=items,total=total,runs=runs,verified=verified,kev=len(kev_dates),
+    return dict(items=items,total=total,runs=runs,verified=verified,detected=detected,kev=len(kev_dates),
                 yesterday=kev_dates.count(str(day-timedelta(days=1))),
                 today=kev_dates.count(str(day)))
+
+
+def retry_seconds(headers, now):
+    delay = headers.get("Retry-After", "")
+    retry = int(delay) if delay.isdigit() and len(delay) <= 10 else 0
+    reset = headers.get("X-RateLimit-Reset", "")
+    if headers.get("X-RateLimit-Remaining") == "0" and reset.isdigit() and len(reset) <= 10:
+        retry = max(retry, int(reset) - now)
+    return retry
 
 
 def worker(path, stop, changed, fetch=get):
@@ -150,8 +191,7 @@ def worker(path, stop, changed, fetch=get):
             except Exception as exc:
                 response = getattr(exc, "response", None)
                 if response is not None:
-                    delay = response.headers.get("Retry-After","")
-                    retry = int(delay) if delay.isdigit() else 0
+                    retry = retry_seconds(response.headers, time.time())
                 raise
         request.rate_limited = True
         ok = sync(path, name, loader, request)
@@ -166,11 +206,17 @@ def worker(path, stop, changed, fetch=get):
 
     # Respect the NVD interval across GUI restarts. KEV always refreshes on boot.
     with db(path) as c:
-        for row in c.execute("SELECT source,success FROM runs WHERE success IS NOT NULL"):
+        for row in c.execute("SELECT source,success,count FROM runs WHERE success IS NOT NULL"):
+            if row[0] in ("epss", "cve", "exploitdb") and not row[2]:
+                continue
             if row[0]!="kev" and row[0] in sources(path):
                 due[row[0]]=datetime.fromisoformat(row[1]).timestamp()+sources(path)[row[0]][0]
     while not stop.is_set():
         for name,(interval,loader) in sources(path).items():
+            if name in ("epss", "cve", "exploitdb") and name not in due:
+                with db(path) as c:
+                    if not c.execute("SELECT 1 FROM evidence WHERE current=1 AND source IN ('kev','nvd') LIMIT 1").fetchone():
+                        continue
             if name in active and active[name].is_alive():
                 continue
             if time.time() >= due.get(name,0):

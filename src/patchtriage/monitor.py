@@ -60,6 +60,17 @@ def get(url, **kw):
     return res.json()
 
 
+def named_aliases(record):
+    """Only explicit names from the source, never a product-name match."""
+    text = " ".join(record.get(k) or "" for k in ("title", "description"))
+    pattern = r'(?i)\b(?:aka|also known as|dubbed|nicknamed)\s+["“‘\x27]?([a-z][a-z0-9_-]{2,63})\b'
+    return sorted(set(re.findall(pattern, text)))
+
+
+def name_key(text):
+    return re.sub(r"[-_ ]", "", text.casefold())
+
+
 def kev(fetch, since, now):
     data = fetch(KEV)
     rows = {}
@@ -143,6 +154,10 @@ def sync(path, source, loader, fetch=get, now=None):
                 if not CVE.fullmatch(key):
                     raise ValueError("bad identifier")
                 value = rows.get(key)
+                if value and source in ("kev", "cve", "github", "nvd"):
+                    names = named_aliases(value)
+                    if names:
+                        value = dict(value, names=names, name_keys=[name_key(n) for n in names])
                 h = digest(value) if value else None
                 if h == old.get(key):
                     continue

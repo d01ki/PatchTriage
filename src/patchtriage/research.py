@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .pricing import estimate
 from .monitor import UTC, CVE, db, dump, digest
 
 PROMPT = "1"
@@ -34,6 +35,7 @@ def prepare(path):
           provider TEXT, version TEXT, at TEXT, status TEXT, answer TEXT)""")
 
 
+        c.execute("CREATE TABLE IF NOT EXISTS costs(run_id INTEGER PRIMARY KEY, cost_usd TEXT)")
         c.execute("""CREATE TABLE IF NOT EXISTS knowledge(
           vendor TEXT, product TEXT, scope TEXT, cve TEXT, evidence TEXT, placement TEXT,
           updated TEXT, PRIMARY KEY(vendor,product,scope,cve))""")
@@ -55,7 +57,9 @@ def product_notes(path, records):
 def activity(path):
     prepare(path)
     with db(path) as c:
-        return [dict(r) for r in c.execute("SELECT * FROM research ORDER BY id DESC LIMIT 100")]
+        return [dict(r) for r in c.execute(
+            "SELECT research.*, costs.cost_usd FROM research "
+            "LEFT JOIN costs ON costs.run_id=research.id ORDER BY id DESC LIMIT 100")]
 
 
 def propose(path, key, records, context=None, provider=None):
@@ -91,6 +95,7 @@ def propose(path, key, records, context=None, provider=None):
         rid = c.execute("INSERT INTO research VALUES(NULL,?,?,?,?,?,?,?,'running','[]')",
                         (fp,key,role,model,name,PROMPT,day)).lastrowid
     answer = []
+    client = None
     status = "rejected"
     try:
         allowed = ({"product","placement","condition","impact","alias"} if context is None
@@ -101,7 +106,8 @@ def propose(path, key, records, context=None, provider=None):
                   "Use only these fields: "+", ".join(sorted(allowed))+
                   ". reachability: unknown or possible. system_exposure: small, controlled or open. "
                   "automatable: yes or no. Never infer blocked access from WAF or product category.")
-        raw = (provider or make_provider(name)).complete(
+        client = provider or make_provider(name)
+        raw = client.complete(
             model=model,system_prompt=prompt,payload=dump(payload),
             tool=dict(name="record_notes",description="Return provisional evidence",
                       input_schema=Response.model_json_schema()))
@@ -118,6 +124,7 @@ def propose(path, key, records, context=None, provider=None):
     except Exception as exc:
         status = type(exc).__name__
     with db(path) as c:
+        c.execute("INSERT INTO costs VALUES(?,?)", (rid, estimate(getattr(client, "usage", None))))
         c.execute("UPDATE research SET status=?,answer=? WHERE id=?",(status,dump(answer),rid))
         item = records.get("kev",{})
         for n in answer:
