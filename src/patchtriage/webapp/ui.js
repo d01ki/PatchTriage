@@ -50,6 +50,8 @@ function link(parent,url,label){
 }
 const fmt=n=>n==null?'—':n.toLocaleString('en-US')
 const plural=(n,one,many=one+'s')=>fmt(n)+' '+(n===1?one:many)
+// The year appears only when it is not the current one.
+const fullDate=d=>dayLabel(d)+(d.slice(0,4)===String(new Date().getUTCFullYear())?'':', '+d.slice(0,4))
 const dayLabel=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
 const stamp=d=>d?new Date(d).toLocaleString('en-US',{timeZone:'Asia/Tokyo',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' JST':'Never'
 function ago(d){
@@ -192,6 +194,7 @@ function lineChart(parent,{dates,series,label}){
  const n=dates.length,graph=el(parent,'div',null,'plot')
  const all=series.flatMap(s=>s.values).filter(v=>v!=null)
  const scale=niceScale(Math.max(1,...all))
+ if(scale.top>=1000)graph.className='plot wide'
  for(let i=0;i<=scale.count;i++){
   const grid=el(graph,'div',null,'gridline')
   grid.style.top=100-i*100/scale.count+'%'

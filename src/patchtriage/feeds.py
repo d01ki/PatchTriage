@@ -32,7 +32,9 @@ def nvd_with_history(path):
                 history = nvd_window(fetch, "pub", start, now)
             except Exception as exc:
                 # The current window is valid on its own. Retry at the next interval.
-                log.warning("NVD history backfill failed: %s", type(exc).__name__)
+                response = getattr(exc, "response", None)
+                log.warning("NVD history backfill failed: %s", type(exc).__name__ if response is None
+                            else f"HTTP {response.status_code}")
             else:
                 rows = {**history, **rows}
                 load.covers = start
@@ -191,10 +193,12 @@ def overview(path, now=None, query="", source="", page=0):
             args += (name_key(q),)
         total = c.execute("SELECT count(DISTINCT cve)"+sql,args).fetchone()[0]
         collected = c.execute("SELECT count(DISTINCT cve) FROM evidence WHERE current=1").fetchone()[0]
-        keys = c.execute("SELECT cve,max(seen) t"+sql+" GROUP BY cve ORDER BY t DESC,cve "
+        # One synchronization shares a timestamp, so the public date decides within it.
+        keys = c.execute("SELECT cve,max(seen) t,max(coalesce(json_extract(body,'$.published'),"
+                         "json_extract(body,'$.added'),'')) d"+sql+" GROUP BY cve ORDER BY t DESC,d DESC,cve DESC "
                          "LIMIT 50 OFFSET ?", (*args,50*page))
         items = []
-        for key,seen in keys:
+        for key,seen,_ in keys:
             record = {s:dict(json.loads(body),evidence_id=h) for s,body,h in c.execute(
                 "SELECT source,body,hash FROM evidence WHERE current=1 AND cve=?", (key,))}
             items.append(dict(cve=key,seen=seen,feeds=record))

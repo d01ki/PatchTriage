@@ -1,4 +1,7 @@
 from datetime import datetime, timedelta, timezone
+
+import httpx
+
 from patchtriage import feeds, monitor
 from patchtriage.webapp.metrics import activity
 
@@ -70,3 +73,32 @@ def test_history_backfill_runs_once_and_never_blocks_the_current_window(tmp_path
     calls.clear()
     assert run(now + timedelta(hours=2))
     assert all("pubStartDate" not in p for p in calls)
+
+
+def test_nvd_retries_a_slow_page_but_not_a_rejected_request(tmp_path):
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    calls = []
+
+    def slow(url, params, **_):
+        calls.append(params)
+        if len(calls) < 3:
+            raise httpx.ReadTimeout("slow")
+        return dict(startIndex=0, totalResults=0, vulnerabilities=[])
+    assert monitor.nvd(slow, None, now) == {} and len(calls) == 3
+
+    def rejected(url, params, **_):
+        calls.append(params)
+        request = httpx.Request("GET", url)
+        raise httpx.HTTPStatusError("no", request=request, response=httpx.Response(403, request=request))
+    path = tmp_path / "feed"
+    monitor.initialize(path)
+    calls.clear()
+    assert not monitor.sync(path, "nvd", monitor.nvd, rejected, now) and len(calls) == 1
+
+
+def test_intelligence_lists_the_newest_publication_first(tmp_path):
+    path = tmp_path / "feed"
+    monitor.initialize(path)
+    dates = {"CVE-2003-20002": "2003-12-14", "CVE-2026-1000": "2026-12-28", "CVE-2026-2000": "2026-12-29"}
+    monitor.sync(path, "nvd", lambda *_: {k: dict(published=v, poc=[]) for k, v in dates.items()})
+    assert [i["cve"] for i in feeds.overview(path)["items"]] == sorted(dates, key=dates.get, reverse=True)

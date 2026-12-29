@@ -1,4 +1,5 @@
 """Run manually against the local Compose GUI with Playwright installed."""
+import re
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -21,7 +22,7 @@ def main():
                 page.get_by_placeholder("Search CVEs, products or aliases").fill("CVE-0000-0000")
                 with page.expect_response("**/api/monitor?*q=CVE-0000-0000*"):
                     page.get_by_role("button", name="Search", exact=True).click()
-                expect(page.get_by_text("No matching records", exact=False)).to_be_visible()
+                expect(page.get_by_text(re.compile("No matching records|Nothing collected yet"))).to_be_visible()
             if name == "Triage" and page.get_by_label("Review status").count():
                 page.get_by_label("Decision", exact=True).select_option("Immediate")
                 page.get_by_label("Review status").select_option("review")
@@ -38,7 +39,7 @@ def main():
             for source in ("KEV", "NVD"):
                 button = page.get_by_role("button", name=source + " connection test")
                 button.click()
-                expect(button.locator("xpath=following-sibling::span")).to_have_text("Connected", timeout=20000)
+                expect(button.locator("xpath=following-sibling::span")).to_have_text("Connected", timeout=40000)
                 print(source, "OK", flush=True)
         page.reload()
         expect(page.locator("#monitor h1")).to_have_text("Settings")

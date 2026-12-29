@@ -60,7 +60,8 @@ def initialize(path):
 
 
 def get(url, **kw):
-    res = httpx.get(url, timeout=20, **kw)
+    kw.setdefault("timeout", 20)
+    res = httpx.get(url, **kw)
     res.raise_for_status()
     return res.json()
 
@@ -100,17 +101,31 @@ def nvd_record(v):
                 poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
 
 
+def nvd_page(fetch, wait, **request):
+    """One slow page must not discard the many pages already read."""
+    for attempt in range(3):
+        try:
+            return fetch(NVD, timeout=60, **request)
+        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 503
+            if attempt == 2 or status != 429 and status < 500:
+                raise
+            # NVD counts requests in a rolling 30-second window.
+            time.sleep(wait * 5)
+
+
 def nvd_window(fetch, field, start, end):
     """Every record whose ``field`` (lastMod or pub) date is inside the window."""
     key = os.getenv("NVD_API_KEY")
     rows = {}
+    wait = (.7 if key else 6.2) if getattr(fetch, "rate_limited", False) else 0
     while start < end:
         # NVD rejects windows longer than 120 days.
         stop = min(end, start + timedelta(days=119))
         offset = 0
         total = None
         while True:
-            data = fetch(NVD, headers={"apiKey": key} if key else {}, params={
+            data = nvd_page(fetch, wait, headers={"apiKey": key} if key else {}, params={
                 field + "StartDate": start.isoformat(timespec="milliseconds"),
                 field + "EndDate": stop.isoformat(timespec="milliseconds"), "startIndex": offset})
             if total is None:
@@ -124,8 +139,7 @@ def nvd_window(fetch, field, start, end):
                 break
             if not data["vulnerabilities"] or offset > total:
                 raise ValueError("missing page")
-            if getattr(fetch, "rate_limited", False):
-                time.sleep(.7 if key else 6.2)
+            time.sleep(wait)
         start = stop
     return rows
 

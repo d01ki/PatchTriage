@@ -56,7 +56,7 @@ function intelligence(data){
   if(!signals.children.length)el(signals,'span','—','quiet')
   el(cvss,'span',f.nvd?.cvss==null?'—':f.nvd.cvss.toFixed(1),'num')
   el(epss,'span',f.epss?(100*f.epss.score).toFixed(1)+'%':'—','num')
-  el(published,'span',f.nvd?.published?dayLabel(f.nvd.published.slice(0,10)):f.kev?'KEV '+dayLabel(f.kev.added):'—','num')
+  el(published,'span',f.nvd?.published?fullDate(f.nvd.published.slice(0,10)):f.kev?'KEV '+fullDate(f.kev.added):'—','num')
  },item=>openCve(item.cve)).className='intel'
  pager(box,filters.page,50,data.total,p=>{filters.page=p;refresh()})
 }
@@ -196,7 +196,7 @@ function history(parent,rows){
 function intelligenceCard(parent,data){
  const box=panel(parent,'Public intelligence',{scope:'Global'}),entries=Object.entries(data.feeds)
  if(!entries.length){el(box,'p','No public record has been collected for this CVE yet.','quiet');return}
- const facts={kev:v=>[v.vendor+' '+v.product,'Added '+v.added],nvd:v=>[v.status,v.published&&'Published '+dayLabel(v.published.slice(0,10))],
+ const facts={kev:v=>[v.vendor+' '+v.product,'Added '+v.added],nvd:v=>[v.status,v.published&&'Published '+fullDate(v.published.slice(0,10))],
   epss:v=>[(100*v.score).toFixed(2)+'% exploitation probability','As of '+v.date],
   x:v=>[fmt(v.today)+' posts in 24 hours',fmt(v.previous)+' in the preceding 24 hours',v.partial&&'partial sample'],
   github:v=>[v.alias,v.title],cve:v=>[v.product,v.title],exploitdb:v=>[v.poc.length?plural(v.poc.length,'public exploit'):'No public exploit listed']}

@@ -137,7 +137,7 @@ def check_connection(source):
     if source=="nvd":
         key=os.getenv("NVD_API_KEY")
         response=httpx.get(monitor.NVD, params={"resultsPerPage":1},
-                           headers={"apiKey":key} if key else {}, timeout=8)
+                           headers={"apiKey":key} if key else {}, timeout=30)
         response.raise_for_status()
         return {"ok":"vulnerabilities" in response.json()}
     if source=="kev":
