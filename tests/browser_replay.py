@@ -26,31 +26,56 @@ def scenario(page, url):
     for _ in range(2):
         assert monitor.sync(feed, "kev", monitor.kev, catalog)
         watch.advance(continuous.private(session), feed)
-    page.get_by_role("button", name="表示を更新").click()
+    page.get_by_role("button", name="Refresh").click()
     expect(page.locator("#monitor details")).to_have_count(2)
-    page.get_by_label("確認状態").select_option("review")
+    page.get_by_label("Review status").select_option("review")
     current = page.locator("#monitor details").first
     current.locator("summary").click()
     expect(current.locator("b")).to_contain_text("E:Active")
-    current.get_by_label("到達可能性").select_option("reachable")
-    current.get_by_label("コード上の呼出経路").select_option("called")
-    current.get_by_placeholder("確認根拠（必須）").fill("local test trace")
+    current.get_by_label("Reachability").select_option("reachable")
+    current.get_by_label("Code path").select_option("called")
+    current.get_by_placeholder("Evidence (required)").fill("local test trace")
     with page.expect_response(lambda r: r.request.method == "POST") as response:
-        current.get_by_role("button", name="確認して再判定").click()
+        current.get_by_role("button", name="Confirm and reassess").click()
     assert response.value.ok
-    page.get_by_label("確認状態").select_option("")
+    page.get_by_label("Review status").select_option("")
     expect(page.locator("#monitor details")).to_have_count(2)
     current.locator("summary").click()
     expect(current).to_contain_text("local test trace")
     expect(current.locator("b")).to_contain_text("E:Active")
     current.get_by_text("Intelligence →", exact=True).click()
-    expect(page.get_by_placeholder("CVE・製品名・別名")).to_have_value(sample().vuln_id)
+    expect(page.get_by_placeholder("Search CVEs, products or aliases")).to_have_value(sample().vuln_id)
     page.go_back()
     current.locator("summary").click()
     current.get_by_text("Assets →", exact=True).click()
     expect(page.locator("#new-target")).to_be_visible()
     expect(page.locator("#targetlist .selected .targetname")).to_have_text("test-asset")
     print("KEV replay, duplicate suppression and analyst confirmation OK")
+
+
+def decision_path_layout(page, url):
+    page.goto(url + "assets")
+    page.locator("#demo").click()
+    page.locator("#tab-path").click()
+    tree = page.locator(".treebody svg.tree")
+    expect(tree.locator(".node.on")).to_have_count(4)
+    expect(tree.locator(".leaf.on")).to_have_count(1)
+    for width in (1920, 1536, 1152, 1001, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        page.evaluate("document.fonts.ready.then(() => new Promise(resolve => "
+                      "requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        if width > 1000:
+            assert page.locator(".treebody .treecanvas").evaluate(
+                "el => el.scrollWidth <= el.clientWidth"), width
+        else:
+            expect(page.locator(".pathsteps")).to_be_visible()
+        assert tree.evaluate("""svg => [...svg.querySelectorAll('.node > text, .leaf > text')]
+            .every(t => {
+                const label = t.getBBox(), box = t.parentElement.querySelector('rect').getBBox()
+                return label.x >= box.x && label.x + label.width <= box.x + box.width
+            })"""), width
+    print("Decision path layout OK")
 
 
 def main():
@@ -64,7 +89,9 @@ def main():
             worker.start()
             try:
                 browser = pw.chromium.launch()
-                scenario(browser.new_page(), f"http://127.0.0.1:{httpd.server_port}/")
+                url = f"http://127.0.0.1:{httpd.server_port}/"
+                scenario(browser.new_page(), url)
+                decision_path_layout(browser.new_page(), url)
                 browser.close()
             finally:
                 httpd.shutdown()

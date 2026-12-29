@@ -533,7 +533,7 @@ _TEMPLATE = r"""<!doctype html>
   .priority.no-findings{color:var(--ink);background:var(--s2)}
   .resulttab[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
   .tag.hot{border-color:color-mix(in srgb,var(--c-immediate) 40%,transparent);color:#a41f37;background:color-mix(in srgb,var(--c-immediate) 8%,transparent)}
-  /* Decision path: a flat canvas where only the chosen route carries color. */
+  /* Shared canvas and decision path geometry. */
   .treecanvas{background:var(--s1);border:1px solid var(--line);border-radius:8px;padding:14px 16px 12px}
   .treecanvas svg,.treecanvas svg.tree{max-height:none}
   .tree .grid{pointer-events:none}
@@ -705,20 +705,74 @@ _TEMPLATE = r"""<!doctype html>
   #contextdialog .ssvcabout>summary::before,#contextdialog .ssvcabout>summary::after{content:none}
   @media(max-width:560px){#contextdialog .addrow{grid-template-columns:minmax(0,1fr)}#contextdialog .ssvcfield{grid-template-columns:minmax(0,1fr)}#contextdialog .form{padding:12px 16px 18px}#contextdialog .addhead{padding:18px 16px 4px}}
 
-  /* Decision path: the chosen route uses dark ink so the outcome keeps the only color. */
-  .tree .edge.on{stroke:var(--ink)}
+  /* Workspace density and typography. Use the packaged faces on every OS. */
+  .workspace,#monitor,.topbar{--ui-font:"IBM Plex Sans","Segoe UI","Hiragino Sans","Yu Gothic UI",sans-serif;
+    --mono-font:"IBM Plex Mono",Consolas,monospace;font-family:var(--ui-font)}
+  #outcomesummary{border-radius:11px}
+  .workspaceinner{gap:12px}
+  .workspace .resultpanel{padding:10px 14px 14px}
+  .workspace .resulthead{border-radius:10px 10px 0 0;padding:10px 14px}
+  .workspace .resulttab{font-size:13px;font-weight:500}
+  .workspace .resulttab[aria-selected=true]{color:var(--acc);font-weight:600}
+  .workspace .target.selected{background:#f4f1ff;border-color:#a99aec}
+  .workspace .target.selected .targetselect{box-shadow:inset 3px 0 var(--acc)}
+  @media(min-width:1001px){
+    .workspace{padding:12px 8px 12px 14px}
+    .workspaceinner{grid-template-columns:clamp(212px,15vw,248px) minmax(0,1fr)}
+    #outcomesummary{grid-template-columns:minmax(138px,16%) 1fr;align-items:center;gap:8px 16px;padding:10px 16px}
+    #outcomesummary .summaryhead{grid-row:1/3;display:grid;gap:3px;border-right:1px solid var(--line);padding-right:10px}
+    #outcomesummary .summaryhead span{font-size:12px}
+    #outcomesummary .headline b{font-size:26px}
+    #outcomesummary .outcomebar{height:5px;margin:0}
+    #outcomesummary .outcomerow{display:flex;align-items:center;justify-content:flex-start;flex-wrap:wrap;gap:3px 10px}
+    #outcomesummary .outcomerow .count{font-size:18px;margin:0}
+    #outcomesummary .outcomerow .count small{font-size:12px}
+  }
+  .treeview .treepick{margin:0 0 10px}
+  .treeview .treeselect{border:1px solid var(--line2);background-color:#fafbfe;border-radius:8px;
+    padding:7px 10px;font:500 14px var(--ui-font);color:var(--ink)}
+  .treebody .treecanvas{padding:0;overflow-x:auto;border-radius:10px;background:#fafbfe}
+  .treebody .treecanvas svg.tree{min-width:0}
+  @media(max-width:1000px){.treebody .treecanvas svg.tree{min-width:820px}}
+  .tree .colhead{font:600 12px var(--ui-font);fill:#46516b}
+  .tree .grid{opacity:.52}
+  .tree .edge{stroke:#c7cede;stroke-width:1.25}
+  .tree .edge.on{stroke:var(--acc2);stroke-width:2.7}
   .tree .edge.final{stroke:var(--outcome)}
-  .tree .node.on rect{stroke:var(--ink)}
-  .treelegend .swatch.path{background:var(--ink)}
+  .tree .node rect,.tree .leaf rect{stroke:#d5daea}
+  .tree .node text,.tree .leaf text{font:500 13px var(--ui-font);fill:#536078}
+  .tree .root rect{fill:#fff;stroke:#aeb9d1}
+  .tree .root text.cve{font:500 12px var(--mono-font);fill:#202b45}
+  .tree .node.on rect{fill:#efeaff;stroke:var(--acc2);stroke-width:1.75}
+  .tree .node.on text{fill:#4921ac;font-weight:600}
+  .tree .node.on.assumed rect{fill:#fff5df;stroke:#af6500}
+  .tree .node.on.assumed text{fill:#854704}
+  .tree .node.on .assumedbadge text{fill:white;font-size:11px}
+  .tree .leaf.on rect{fill:var(--outcome);stroke:var(--outcome)}
+  .tree .leaf.on text,.tree .leaf.on .dot{fill:#fff}
+  .treelegend .swatch.path{height:3px;background:var(--acc2)}
+  .treebody .pathsources{margin-top:10px;padding:10px 0}
+  .treebody .pathsource strong{font:600 14px var(--ui-font);color:#4921ac}
+  .treebody .pathsource.assumed strong{color:#854704}
+  .treebody .pathsource .sourcevia{line-height:1.4}
+  .pathsteps .pathstep:not(.outcome,.assumed){background:#f4f1ff;border-color:#d5cafd}
+  .pathsteps .pathstep.assumed{background:#fff5df}
+  @media(max-width:700px){
+    .workspace .resultpanel,.workspace .resulthead{padding:10px}
+    .workspace .treepick label{display:grid;gap:4px;grid-template-columns:minmax(0,1fr)}
+    .workspace .treeselect{width:100%}
+    #outcomesummary{padding:10px 12px}
+    #outcomesummary .outcomebar{margin:8px 0}
+  }
 
   .landing{background:var(--bg)}
   .landing h1 em,.landing .eyebrow,.landing .nodecode{color:var(--acc)}
   .landing .proof,.landing .benchmarkcopy,.landing .outcome,.workspace .result,.workspace .sidebar{
-    border:1px solid var(--line);border-radius:16px;box-shadow:0 4px 14px #25154e08}
+    border:1px solid var(--line);border-radius:11px;box-shadow:0 4px 14px #25154e08}
   .landing .proof{box-shadow:0 16px 44px #42258012,0 2px 6px #42258008}
   .landing .node{background:#f7f5ff;border-color:#e6dfff;border-radius:10px}
   .workspace{background:#f7f8fc}
-  .workspace .sidebar{padding:14px}
+  .workspace .sidebar{padding:11px}
   .btn.primary{box-shadow:0 3px 8px #5321b621}
   .btn.ghost:hover,.target:hover,.queuetable tbody tr:hover{background:#f5f2ff;color:var(--ink)}
   .target.active{background:#f1edff;border-color:var(--acc)}
@@ -1120,21 +1174,24 @@ const TREE_LEVELS=[
   ["system_exposure","System Exposure",[["small","Small"],["controlled","Controlled"],["open","Open"]]],
   ["automatable","Automatable",[["no","No"],["yes","Yes"]]],
   ["human_impact","Human Impact",[["low","Low"],["medium","Medium"],["high","High"],["very_high","Very High"]]]];
-function treeSvg(path){
-  const W=1000,H=196,nodeW=128,nodeH=28,top=40,colX=[16,188,358,528,698,866],leafW=126,P=path.points||{};
+function treeSvg(path,width=1000){
+  // Let the gaps and nodes grow with the pane, keeping labels at a readable size.
+  const W=Math.max(780,Math.floor(width)),H=206,top=36,nodeH=30,P=path.points||{};
+  const gap=Math.max(13,Math.round((W-620)*.068)),nodeW=Math.floor((W-48-gap*5)/6);
+  const rootW=nodeW+20,colX=Array.from({length:6},(_,i)=>14+i*(nodeW+gap)+(i?20:0)),leafW=nodeW;
   const ys=n=>Array.from({length:n},(_,i)=>top+(H-top-12)*(i+0.5)/n);
-  let edges="",nodes="",prev={x:colX[0]+nodeW,y:top+(H-top-12)/2};
+  let edges="",nodes="",prev={x:colX[0]+rootW,y:top+(H-top-12)/2};
   const clip=(v,n)=>{v=String(v||"");return v.length>n?v.slice(0,n-1)+"…":v;};
   // The selected edge draws in once per column so a new finding reads left to right.
   const onEdge=level=>` pathLength="1" style="--step:${level}"`;
-  nodes+=`<g class="node root"><rect x="${colX[0]}" y="${prev.y-28}" width="${nodeW}" height="56" rx="8"></rect><text class="cve" x="${colX[0]+14}" y="${prev.y-4}">${esc(clip(path.vuln_id,17))}</text><text class="asset" x="${colX[0]+14}" y="${prev.y+15}">${esc(clip(path.asset,19))}</text><title>${esc(path.asset)} · ${esc(path.package)} ${esc(path.version)} · ${esc(path.vuln_id)}</title></g>`;
-  const heads=["Finding","Exploitation","System Exposure","Automatable","Human Impact","SSVC outcome"].map((h,i)=>`<text class="colhead" x="${colX[i]+(i?nodeW/2:14)}" y="18" text-anchor="${i?"middle":"start"}">${h}</text>`).join("");
+  nodes+=`<g class="node root"><rect x="${colX[0]}" y="${prev.y-28}" width="${rootW}" height="56" rx="8"></rect><text class="cve" x="${colX[0]+14}" y="${prev.y-4}">${esc(clip(path.vuln_id,Math.floor((rootW-24)/7.3)))}</text><text class="asset" x="${colX[0]+14}" y="${prev.y+15}">${esc(clip(path.asset,Math.floor((rootW-24)/8)))}</text><title>${esc(path.asset)} · ${esc(path.package)} ${esc(path.version)} · ${esc(path.vuln_id)}</title></g>`;
+  const heads=["Finding","Exploitation","System Exposure","Automatable","Human Impact","SSVC outcome"].map((h,i)=>`<text class="colhead" x="${colX[i]+(i?nodeW/2:14)}" y="22" text-anchor="${i?"middle":"start"}">${h}</text>`).join("");
   let hiYs=[];
   TREE_LEVELS.forEach(([key,,values],level)=>{
     const x=colX[level+1],y=ys(values.length),chosen=(P[key]||{}).value,assumed=(P[key]||{}).needs_confirmation;let next=null;
     values.forEach(([value,label],i)=>{
       const on=value===chosen,flag=on&&assumed;
-      edges+=`<path class="edge${on?" on":""}"${on?onEdge(level):""} d="M${prev.x} ${prev.y} C ${prev.x+30} ${prev.y}, ${x-30} ${y[i]}, ${x} ${y[i]}"></path>`;
+      edges+=`<path class="edge${on?" on":""}"${on?onEdge(level):""} d="M${prev.x} ${prev.y} C ${prev.x+gap*.56} ${prev.y}, ${x-gap*.56} ${y[i]}, ${x} ${y[i]}"></path>`;
       nodes+=`<g class="node${on?" on":""}${flag?" assumed":""}"><rect x="${x}" y="${y[i]-nodeH/2}" width="${nodeW}" height="${nodeH}" rx="7"></rect><text x="${x+nodeW/2}" y="${y[i]+4.5}" text-anchor="middle">${esc(label)}</text>${flag?`<g class="assumedbadge"><circle cx="${x+nodeW}" cy="${y[i]-nodeH/2}" r="8"></circle><text x="${x+nodeW}" y="${y[i]-nodeH/2+4}" text-anchor="middle">?</text></g>`:""}<title>${esc(label)}${on?` · ${(P[key]||{}).source||""}${assumed?" · conservative default, needs confirmation":""}`:""}</title></g>`;
       if(on)next={x:x+nodeW,y:y[i]};
     });
@@ -1344,6 +1401,14 @@ function emptyWorkspace(){return `<div class="empty lightpanel"><div class="empt
 function targetSetup(target){
   return `<article class="empty lightpanel" data-id="${esc(target.id)}"><div class="emptycontent"><div class="eyebrow">${target.source_file?"Ready to assess":"Step 2 · Add evidence"}</div><h3>${esc(target.name)}</h3><p>${target.source_file?"Your evidence is attached. Run triage to produce the decision path and a downloadable report.":"Upload CycloneDX/SPDX JSON (or Trivy/Grype/OSV scanner JSON), or import a repository."}</p><div class="targetsummary">${contextTags(target)}</div>${target.source_file?`<p class="source ready">${esc(target.source_name||target.source_format)} · ${Math.max(1,Math.round((target.source_size||0)/1024))} KiB · SHA-256 ${esc((target.source_sha256||"").slice(0,12))}</p>`:""}<div class="startactions">${target.source_file?'<button class="btn primary" data-action="run">Run triage →</button>':''}<button class="btn ${target.source_file?"":"primary"}" data-action="import">Upload SBOM</button><button class="btn attach" data-action="repository">Import repository</button></div><div class="targetactions"><button class="textbutton" data-action="edit">Review context</button><button class="textbutton" data-action="delete">Delete target</button>${RESULTS.has(target.id)?'<button class="textbutton" data-action="view">Back to results</button>':""}</div></div></article>`;
 }
+const treeSize=typeof ResizeObserver==="undefined"?null:new ResizeObserver(entries=>{
+  for(const {target,contentRect} of entries){
+    if(!target.isConnected||!contentRect.width)continue;
+    const index=target.closest(".treeview").querySelector(".treeselect").selectedIndex;
+    const path=RESULTS.get(selectedTarget)?.decision_paths?.[index];
+    if(path)target.innerHTML=treeSvg(path,contentRect.width);
+  }
+});
 function renderResults(){
   const results=document.getElementById("results"),target=TARGETS.find(t=>t.id===selectedTarget);
   renderOutcomeSummary();
@@ -1351,7 +1416,13 @@ function renderResults(){
   const key=JSON.stringify([selectedTarget,status,summary?.run_generation,summary?.assessed_at,target?.input_revision,VIEWS.get(selectedTarget)]);
   // A different target finishing must not erase unsaved analyst inputs or
   // keyboard focus in the currently visible result.
-  if(key!==renderedView){results.innerHTML=!target?emptyWorkspace():status?statusCard(selectedTarget,status):summary&&!VIEWS.get(selectedTarget)?.manage?renderResult(summary):targetSetup(target);renderedView=key;}
+  if(key!==renderedView){results.innerHTML=!target?emptyWorkspace():status?statusCard(selectedTarget,status):summary&&!VIEWS.get(selectedTarget)?.manage?renderResult(summary):targetSetup(target);renderedView=key;
+    if(treeSize){
+      treeSize.disconnect();
+      const canvas=results.querySelector(".treebody .treecanvas");
+      if(canvas)treeSize.observe(canvas);
+    }
+  }
   document.getElementById("workspace-step").textContent=target?`${target.name} · ${status?"Assessment status":summary?"Review the decision, then download the report":target.source_file?"3. Run triage":"2. Upload SBOM or import a repository"}`:"1. Add a target → 2. Add evidence → 3. Run triage";
   updateKpis();renderTargets();if(!booting)refreshFleet();setBusy();
 }

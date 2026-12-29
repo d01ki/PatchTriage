@@ -50,6 +50,8 @@ def initialize(path):
         CREATE UNIQUE INDEX IF NOT EXISTS live ON evidence(source,cve) WHERE current=1;
         CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY,cve TEXT,source TEXT,
           old TEXT,new TEXT,at TEXT);
+        CREATE TABLE IF NOT EXISTS checked(source TEXT,cve TEXT,at TEXT,PRIMARY KEY(source,cve));
+        CREATE TABLE IF NOT EXISTS x_daily(day TEXT PRIMARY KEY, count INTEGER, partial INTEGER);
         PRAGMA user_version=1;
         """)
 
@@ -147,6 +149,11 @@ def sync(path, source, loader, fetch=get, now=None):
             missing = old.keys() - rows.keys() if source in ("kev", "x") else set()
             if source == "kev" and len(missing) > max(1, len(old) * .05):
                 raise ValueError("catalog shrink")
+            if source == "x":
+                conn_day = str(now.astimezone(JST).date())
+                c.execute("INSERT OR REPLACE INTO x_daily VALUES(?,?,?)",
+                          (conn_day, sum(v["today"] > v["previous"] for v in rows.values()),
+                           any(v.get("partial") for v in rows.values())))
             if source in ("cve","exploitdb"):
                 c.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)",
                               [(source,k,stamp) for k in rows])

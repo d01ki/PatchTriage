@@ -58,6 +58,9 @@ def project(path, rows):
         reach = note["disposition"] if current else "unknown"
         result.append(dict(id=row["id"],target_id=row["target_id"],target=row["target"],cve=row["cve"],at=row["at"],
             package=row["inputs"]["package"]["name"], version=row["inputs"]["package"]["version"],
+            kev=bool(a["supplemental"]["kev"]),
+            poc=bool(row["inputs"]["enrichment"].get("exploit_references")
+                     or a["exploitation"]["value"] == "public_poc"),
             decision=a["decision_label"],path=a["decision_path"], previous=row["previous"],
             reason=row["reason"],latest=latest,reach=reach,withdrawn=row["withdrawn"],
             exposure=row["inputs"]["asset"]["system_exposure"],

@@ -94,7 +94,7 @@ _AI_RUN_STARTS: list[float] = []   # guarded by _JOB_LOCK
 _IMPORTS: dict[str, dict] = {}
 _ACTIVE_STATES = frozenset({"queued", "running"})
 
-# Bundled IBM Plex Latin-1 subsets (SIL OFL 1.1, see fonts/OFL.txt) keep the GUI offline.
+# Local Inter and IBM Plex font files are distributed with their OFL licenses.
 _FONT_NAME = re.compile(r"[A-Za-z0-9-]+\.woff2")
 
 

@@ -96,6 +96,9 @@ def state(workspace,url):
     page = int(page) if page.isascii() and page.isdigit() and len(page)<6 else 0
     view = feeds.overview(feed(),query=params.get("q",[""])[0],
                           source=params.get("source",[""])[0],page=page)
+    if params.get("series") == ["1"]:
+        from .metrics import activity
+        view["series"] = activity(feed())
     assets = targets.load_targets(workspace)
     local = private(workspace)
     watch.setup(local)
