@@ -100,6 +100,9 @@ def state(workspace,url):
     local = private(workspace)
     watch.setup(local)
     rows = review.project(local,watch.timeline(local,assets))
+    if os.getenv("PATCHTRIAGE_AGENTS")=="1":
+        for row in view["items"]:
+            row["knowledge"] = research.product_notes(local,row["feeds"])
     return dict(**view,assets=[dict(name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
                 decisions=rows,activity=research.activity(local),
@@ -110,13 +113,31 @@ def state(workspace,url):
                     daily=os.getenv("PATCHTRIAGE_DAILY_CALLS","10")))
 
 
+def check_connection(source):
+    """Fixed public endpoints only. X and model requests are intentionally excluded."""
+    import httpx
+    if source=="nvd":
+        key=os.getenv("NVD_API_KEY")
+        response=httpx.get(monitor.NVD, params={"resultsPerPage":1},
+                           headers={"apiKey":key} if key else {}, timeout=8)
+        response.raise_for_status()
+        return {"ok":"vulnerabilities" in response.json()}
+    if source=="kev":
+        response=httpx.get(monitor.KEV,timeout=8)
+        response.raise_for_status()
+        return {"ok":bool(response.json().get("vulnerabilities"))}
+    raise ValueError("unsupported connection test")
+
+
 def update(workspace,body):
+    if body.get("action")=="check":
+        return check_connection(body.get("source"))
     local = private(workspace)
     assets = targets.load_targets(workspace)
     if body.get("action")=="review":
         valid = {(t["id"],t.get("input_revision",0)) for t in assets}
         review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
-                       "automatable" if body.get("auto") else "",body.get("auto",""))
+                       "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"))
         return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")

@@ -69,6 +69,7 @@ function records(data){
    for(let url of [v.url,...(v.poc||[])])el(d,'p',url)
    el(d,'small',v.evidence_id)
   }
+  for(const prior of item.knowledge||[])el(d,'p','同一製品の過去の配置仮説（版未確認） · '+prior.cve+' / '+prior.placement+' / '+prior.updated+' / '+prior.evidence)
   if(data.settings.agents)agent(d,{cve:item.cve},'製品特性を調査')
  }
  if(!data.items.length)el(root,'p','表示対象なし。取得状態は Settings で確認できます。')
@@ -81,7 +82,7 @@ function triage(data){
   if(!r.latest)tag(s,'過去の判定')
   el(d,'p',r.at+'　変更元 '+r.reason.join(', '))
   if(r.previous)el(d,'p','前回 '+r.previous)
-  el(d,'b',r.path);el(d,'p','到達可能性 '+r.reach+'　'+r.evidence)
+  el(d,'b',r.path);el(d,'p','ネットワーク '+r.reach+' / コード経路 '+r.code_path+'　'+r.evidence)
   if(r.withdrawn)el(d,'p','KEV 撤回の可能性。前回の Active を保留中。')
   el(d,'p','要確認 '+r.missing.join(', '));el(d,'small',JSON.stringify(r.refs))
   if(!r.latest)continue
@@ -90,11 +91,13 @@ function triage(data){
   const form=el(d,'form',null,'row')
   const reach=select(form,{unknown:'不明',possible:'可能性あり',reachable:'到達確認',unreachable:'到達不能を確認'},'到達可能性')
   reach.value=r.reach
+  const calls=select(form,{unknown:'コード経路不明',called:'対象関数の呼出確認',not_called:'呼出なしを確認'},'コード上の呼出経路')
+  calls.value=r.code_path
   const auto=select(form,{'':'Automatable 変更なし',yes:'自動化可能',no:'自動化不可'},'自動化可否')
   const ev=el(form,'input');ev.placeholder='確認根拠（必須）';ev.required=true;ev.maxLength=500
   el(form,'button','確認して再判定')
   form.onsubmit=async e=>{e.preventDefault()
-   try{await send({action:'review',id:r.id,at:r.at,evidence:ev.value,reach:reach.value,auto:auto.value});refresh()}
+   try{await send({action:'review',id:r.id,at:r.at,evidence:ev.value,reach:reach.value,code_path:calls.value,auto:auto.value});refresh()}
    catch(err){statusBox.textContent=err.message}
   }
  }
@@ -136,6 +139,11 @@ function render(data){
  }else{
   el(root,'p','ローカル限定 · ログイン不要 · ブラウザー別に30日間の非利用で資産を削除')
   for(let r of Object.values(data.runs))el(root,'article',r.source+' · '+r.state+' · 最終成功 '+(r.success||'未取得')+' · 前回 '+(r.count??'—')+' 件')
+  for(const source of ['kev','nvd'])button(root,source.toUpperCase()+' 接続テスト',async e=>{
+    const b=e.target;b.disabled=true
+    try{const r=await send({action:'check',source});b.textContent=source+' · '+(r.ok?'接続成功':'応答不正')}
+    catch{b.textContent=source+' · 接続失敗'}finally{b.disabled=false}
+  })
   const s=data.settings
   el(root,'p','環境変数で設定し、GUI を再起動してください。キーの値は表示しません。')
   el(root,'article','NVD_API_KEY '+(s.nvd?'設定済み':'なし')+' / X '+(s.x?'ON':'OFF')+' / AI '+(s.agents?'ON':'OFF')+' '+s.provider+(s.agents&&s.automatic?' 自動':' 手動')+' / 上限 '+s.daily+' 回（UTC 日次・ブラウザー別）')

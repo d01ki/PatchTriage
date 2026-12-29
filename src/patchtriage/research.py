@@ -1,7 +1,7 @@
 """Evidence-linked suggestions. This module cannot call SSVC or mutate findings."""
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,24 @@ def prepare(path):
         c.execute("""CREATE TABLE IF NOT EXISTS research(
           id INTEGER PRIMARY KEY, fingerprint TEXT, cve TEXT, role TEXT, model TEXT,
           provider TEXT, version TEXT, at TEXT, status TEXT, answer TEXT)""")
+
+
+        c.execute("""CREATE TABLE IF NOT EXISTS knowledge(
+          vendor TEXT, product TEXT, scope TEXT, cve TEXT, evidence TEXT, placement TEXT,
+          updated TEXT, PRIMARY KEY(vendor,product,scope,cve))""")
+
+
+def product_notes(path, records):
+    """Exact vendor and product only. Historical placement never sets exposure."""
+    item = records.get("kev",{})
+    if not item.get("vendor") or not item.get("product"):
+        return []
+    prepare(path)
+    with db(path) as c:
+        return [dict(r) for r in c.execute("SELECT * FROM knowledge WHERE vendor=? AND product=? "
+                "AND updated>=? ORDER BY updated DESC LIMIT 5",
+                (item["vendor"].casefold(),item["product"].casefold(),
+                 (datetime.now(UTC)-timedelta(days=30)).isoformat()))]
 
 
 def activity(path):
@@ -101,4 +119,11 @@ def propose(path, key, records, context=None, provider=None):
         status = type(exc).__name__
     with db(path) as c:
         c.execute("UPDATE research SET status=?,answer=? WHERE id=?",(status,dump(answer),rid))
+        item = records.get("kev",{})
+        for n in answer:
+            if (n["field"]=="placement" and item.get("vendor") and item.get("product")
+                    and item["evidence_id"] in n["evidence_ids"]):
+                c.execute("INSERT OR REPLACE INTO knowledge VALUES(?,?,?,?,?,?,?)",
+                          (item["vendor"].casefold(),item["product"].casefold(),
+                           "version unspecified",key,item["evidence_id"],n["value"],day))
     return answer

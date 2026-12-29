@@ -125,8 +125,8 @@ flowchart TD
 - [x] P1 永続化と同期ワーカー。KEV と NVD を先行。再起動、重複、ページ途中失敗、前日照合、旧 CVE 追加を固定データで検証。
 - [ ] P2 ログインなしの Overview / Intelligence。SBOM ゼロで閲覧でき、画面再読込で外部 API が走らない。EPSS・PoC・別名・X 任意連携を追加。
 - [x] P3 資産照合と差分再評価。2資産のうち該当する1資産だけ再計算。KEV 追加で Active になり、最終区分が同じでも根拠差分が残る。
-- [ ] P4 Intelligence Agent と製品知識。偽の証拠ID、投稿内の指示、無効 JSON、予算切れをモックで検証。
-- [ ] P5 Triage Agent と確認画面。WAF 後段、機能不明、未認証 RCE、業務停止 DoS を検証。候補承認前後と再現性を比較。
+- [x] P4 Intelligence Agent と製品知識。偽の証拠ID、投稿内の指示、無効 JSON、予算切れをモックで検証。
+- [x] P5 Triage Agent と確認画面。WAF 後段、機能不明、未認証 RCE、業務停止 DoS を検証。候補承認前後と再現性を比較。
 - [ ] P6 6画面を通して受入。キーなし・両社モック・オフラインで回帰確認。秘密値漏えい、外部公開、移行・復元を確認し README と GUIDE を更新。
 
 完了条件：上記シナリオが再現でき、同一確定入力の SSVC 不一致 0 件、同一イベントの重複判定 0 件。既存 CI と追加テストの結果を記録。実キーを使う有料テストは通常 CI から分離。
@@ -142,7 +142,8 @@ flowchart TD
 | P3 | Codex | watch.py。unittest 6/6、対象Aの再評価・該当なしBの除外・再試行重複なし・保存入力から経路再現 | P4 |
 | P4 | Codex | research.py、実デモ4件の固定情報＋両社モック、偽根拠・不正応答・上限・キャッシュ。unittest 8/8 | P5 |
 | P5 | Codex | review.py。unittest 9/9、AIのみでは不変、手動確認後の履歴とActive維持、証拠空欄拒否 | P6 |
-| P6 | Codex | webapp/continuous.py、dashboard.py、server.py、runner.py、Compose、README、GUIDE。Python unittest 16/16、Node 16/16、compose config、diff --check 成功。旧版と修正版のOSV照合、CVE・PoC取得のモック、WAF配下の未認証RCE・DoS、KEV撤回保留、SQLiteバックアップ復元、GUIデモ4件の経路、別セッション・公開モード・Origin拒否を確認 | 全体CIと実ブラウザーの確認 |
+| P6 | Codex | webapp/continuous.py、dashboard.py、server.py、runner.py、Compose、README、GUIDE。Python unittest 18/18、Node 16/16、compose config、diff --check 成功。旧版と修正版のOSV照合、CVE・PoC取得のモック、WAF配下の未認証RCE・DoS、KEV撤回保留、SQLiteバックアップ復元、GUIデモ4件の経路、別セッション・公開モード・Origin拒否を確認 | 全体CIと実ブラウザーの確認 |
+| P6 追加 | Codex | 製品知識の同一ベンダー制約・コード経路分離・接続先固定のテストを追加。Node 16/16、Python 18/18 | 実通信・全体CI |
 
 ### 検証範囲と引き継ぎ
 
@@ -150,5 +151,5 @@ flowchart TD
 - `node --test tests/dashboard.test.cjs tests/webapp_state.test.cjs` は DOM モックと既存テスト。実ブラウザー操作とは区別する。実行した Docker 検証は `docker compose config --quiet`。WSL・Docker Engine はアクセス拒否、外部パッケージ取得不可で pytest 全体とコンテナ起動未確認。対象ファイルだけのローカル一時 Git インデックスで差分検査。通常の CI は main push / pull_request 対象。
 - P2 残件：KEV/NVD/GitHub Advisory/EPSS/任意 X に加え CVE.org・Exploit-DB の独立定期ジョブ（公開IDを20件ずつ巡回）。別名は GHSA と AI 提案。名前付き脆弱性の正規化、X の金額上限は未実装。
 - P3 の対象は最新の成功済みスキャンで確定した CVE。SBOM アップロードだけでの全件再照合や新規 CVE の発見には再スキャンが必要。元レポートは上書きしない。
-- P4 は CVE と根拠ハッシュ単位の調査キャッシュ。製品・バージョン横断の知識管理、通貨単位の費用記録は残件。P5 の確認画面は到達性と Automatable。System Exposure の変更は既存 Assets 経由。コード上の呼出経路の独立入力が残る。
-- P6 残件：実環境で pytest 全体、GUI の起動と画面確認、実フィードの同期、設定画面からの接続テスト。実キーを使う課金テストは実行していない。
+- P4 は CVE と根拠ハッシュ単位の調査キャッシュ。KEV のベンダー・製品が一致する配置仮説を30日間表示。版固有の適用性判定には転用しない。通貨単位の費用記録は残件。P5 の確認画面は到達性と Automatable。System Exposure の変更は既存 Assets 経由。ネットワークとコード上の呼出経路は別に記録する。
+- P6 残件：実環境で pytest 全体、GUI の起動と画面確認、実フィードの同期、設定画面からの KEV / NVD 接続テストの実通信。実キーを使う課金テストは実行していない。

@@ -13,7 +13,13 @@ def prepare(path):
           evidence TEXT, field TEXT, value TEXT, previous_at TEXT)""")
 
 
-def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", value=""):
+        if "code_path" not in {r[1] for r in c.execute("PRAGMA table_info(reviews)")}:
+            c.execute("ALTER TABLE reviews ADD COLUMN code_path TEXT DEFAULT 'unknown'")
+
+
+def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", value="", code_path="unknown"):
+    if code_path not in {"unknown","called","not_called"}:
+        raise ValueError("invalid call path")
     if disposition not in {"unknown","possible","reachable","unreachable"}:
         raise ValueError("invalid reachability")
     if not isinstance(evidence,str) or not 1 <= len(evidence.strip()) <= 500:
@@ -33,8 +39,8 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
             raw["ssvc_inputs"][field] = value
             c.execute("UPDATE watched SET raw=? WHERE id=?",(dump(raw),ident))
             refresh(c,feed,"id=?",(ident,))
-        c.execute("INSERT INTO reviews VALUES(NULL,?,?,?,?,?,?,?)",
-                  (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at))
+        c.execute("INSERT INTO reviews VALUES(NULL,?,?,?,?,?,?,?,?)",
+                  (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at,code_path))
 
 
 def project(path, rows):
@@ -55,7 +61,8 @@ def project(path, rows):
             decision=a["decision_label"],path=a["decision_path"], previous=row["previous"],
             reason=row["reason"],latest=latest,reach=reach,withdrawn=row["withdrawn"],
             exposure=row["inputs"]["asset"]["system_exposure"],
+            code_path=note.get("code_path","unknown") if current else "unknown",
             evidence=note.get("evidence","") if current else "",
-            review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible")),
+            review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
             missing=a["needs_confirmation"],refs=row["evidence"]))
     return result

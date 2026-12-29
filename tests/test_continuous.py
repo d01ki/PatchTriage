@@ -166,7 +166,9 @@ class Sync(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.confirm(local,self.path,initial["id"],initial["at"],"unreachable","",{("a",0)})
         review.confirm(local,self.path,initial["id"],initial["at"],"possible","input path pending",
-                       {("a",0)},"automatable","no")
+                       {("a",0)},"automatable","no","called")
+        self.assertEqual(rows()[0]["code_path"],"called")
+        self.assertEqual(rows()[0]["reach"],"possible")
         self.assertIn("A:No",rows()[0]["path"])
         self.assertIn("E:Active",rows()[0]["path"])
         self.assertEqual(len(rows()),2)
@@ -287,3 +289,28 @@ class Sync(unittest.TestCase):
             self.assertEqual(row["reach"],"unknown")
             self.assertIn("HI:High",row["path"])
             self.assertTrue(row["review"])
+
+    def test_product_history(self):
+        from patchtriage import research
+        from unittest.mock import Mock,patch
+        model=Mock()
+        model.complete.return_value={"notes":[dict(field="placement",value="gateway",
+                       confidence="medium",assumptions="",missing="version",evidence_ids=["ref"])]}
+        records={"kev":dict(evidence_id="ref",vendor="Vendor",product="Device")}
+        with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",
+                        PATCHTRIAGE_AI_PROVIDER="openai"):
+            research.propose(self.path,KEY,records,provider=model)
+        self.assertEqual(research.product_notes(self.path,records)[0]["cve"],KEY)
+        records["kev"]["vendor"]="different"
+        self.assertFalse(research.product_notes(self.path,records))
+
+    def test_connection_test_allowlist(self):
+        from unittest.mock import patch
+        from patchtriage.webapp.continuous import check_connection
+        with patch("httpx.get") as call:
+            with self.assertRaises(ValueError):
+                check_connection("https://example.org")
+            call.assert_not_called()
+            call.return_value.json.return_value=catalog()
+            self.assertTrue(check_connection("kev")["ok"])
+            self.assertEqual(call.call_args.args[0],m.KEV)
