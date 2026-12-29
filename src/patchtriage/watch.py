@@ -48,7 +48,7 @@ def refresh(c, feed, condition, args):
         for row in c.execute("SELECT * FROM watched WHERE enabled=1 AND "+condition, args):
             evidence = {name:(h,json.loads(body)) for name,h,body in source.execute(
                 "SELECT source,hash,body FROM evidence WHERE current=1 AND cve=? "
-                "AND source IN ('kev','nvd')",(row["cve"],))}
+                "AND source IN ('kev','nvd','cve','exploitdb')",(row["cve"],))}
             f = Finding.model_validate_json(row["raw"])
             prev = c.execute("SELECT signature,snapshot FROM history WHERE id=? ORDER BY seq DESC LIMIT 1",
                              (row["id"],)).fetchone()
@@ -66,6 +66,11 @@ def refresh(c, feed, condition, args):
             if not withdrawn and "nvd" in evidence and evidence["nvd"][1].get("status")!="Rejected":
                 refs = evidence["nvd"][1]["poc"]
                 e.exploit_references = sorted(set(e.exploit_references + refs))
+            if not withdrawn and "exploitdb" in evidence:
+                e.exploit_references = sorted(set(e.exploit_references + evidence["exploitdb"][1]["poc"]))
+            if not withdrawn and "cve" in evidence and evidence["cve"][1]["ssvc"]:
+                from .enrich.clients import _apply_vulnrichment
+                _apply_vulnrichment(e,evidence["cve"][1]["ssvc"])
             result = assess(f).model_dump(mode="json")
             if withdrawn:
                 result["supplemental"]["kev"] = False
@@ -89,7 +94,7 @@ def advance(path,feed):
         last = c.execute("SELECT cursor FROM progress").fetchone()[0]
         events = source.execute("SELECT id,cve,source FROM changes WHERE id>? ORDER BY id LIMIT 500",
                                 (last,)).fetchall()
-        keys = {e[1] for e in events if e[2] in ("kev","nvd")}
+        keys = {e[1] for e in events if e[2] in ("kev","nvd","cve","exploitdb")}
         if keys:
             refresh(c,feed,"cve IN ("+",".join("?" for _ in keys)+")",tuple(keys))
         if events:

@@ -48,7 +48,7 @@ def propose(path, key, records, context=None, provider=None):
     role = "intelligence" if context is None else "triage"
     sources = {r["evidence_id"]:{k:str(v)[:1500] for k,v in r.items()
                if k in ("product","vendor","title","description","added","alias","cvss")}
-               for name,r in records.items() if name in ("kev","nvd","github")}
+               for name,r in records.items() if name in ("kev","nvd","github","cve")}
     if not sources:
         return []
     payload = dict(cve=key,public_records=sources)

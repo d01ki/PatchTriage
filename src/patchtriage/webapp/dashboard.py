@@ -58,9 +58,9 @@ async function send(payload){
 }
 function records(data){
  for(const item of data.items){
-  let f=item.feeds,d=el(root,'details'),s=el(d,'summary',item.cve+'　'+(f.kev?.product||f.github?.alias||'')+' ')
+  let f=item.feeds,d=el(root,'details'),s=el(d,'summary',item.cve+'　'+(f.kev?.product||f.cve?.product||f.github?.alias||'')+' ')
   if(f.kev)tag(s,'KEV '+f.kev.added,'hot')
-  if(f.nvd?.poc?.length)tag(s,'PoC 参照','warn')
+  if(f.nvd?.poc?.length||f.exploitdb?.poc?.length)tag(s,'PoC 参照','warn')
   if(f.nvd?.cvss!=null)tag(s,'CVSS '+f.nvd.cvss)
   if(f.epss)tag(s,'EPSS '+(100*f.epss.score).toFixed(2)+'%')
   if(f.x)tag(s,'X '+f.x.today+' / 前日比 '+(f.x.today-f.x.previous)+(f.x.partial?' 部分集計':''))
@@ -114,7 +114,7 @@ function render(data){
   el(root,'h2','最近取り込んだ情報');records({...data,items:data.items.slice(0,8)})
  }else if(current==='Intelligence'){
   let f=el(root,'form',null,'row'),input=el(f,'input');input.placeholder='CVE・製品名・別名';input.value=q
-  let pick=select(f,{'':'すべて',kev:'KEV',poc:'PoC 参照',nvd:'NVD',github:'GitHub',epss:'EPSS',x:'X'},'情報源')
+  let pick=select(f,{'':'すべて',kev:'KEV',poc:'PoC 参照',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB',github:'GitHub',epss:'EPSS',x:'X'},'情報源')
   pick.value=source;el(f,'button','検索')
   f.onsubmit=e=>{e.preventDefault();q=input.value;source=pick.value;page=0;refresh()}
   el(root,'p',data.total+' 件 · '+(page+1)+' ページ')

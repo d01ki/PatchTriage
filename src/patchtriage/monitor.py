@@ -136,6 +136,9 @@ def sync(path, source, loader, fetch=get, now=None):
             missing = old.keys() - rows.keys() if source in ("kev", "x") else set()
             if source == "kev" and len(missing) > max(1, len(old) * .05):
                 raise ValueError("catalog shrink")
+            if source in ("cve","exploitdb"):
+                c.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)",
+                              [(source,k,stamp) for k in rows])
             for key in rows.keys() | missing:
                 if not CVE.fullmatch(key):
                     raise ValueError("bad identifier")
