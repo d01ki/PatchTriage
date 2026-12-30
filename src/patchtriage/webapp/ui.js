@@ -95,6 +95,11 @@ function discovery(parent,row){
  if(row.discovered)badge(parent,'SBOM check','purple').title='Added by the SBOM check on '+stamp(row.discovered)+', not by a triage run.'
 }
 
+// A checked AI suggestion waits for the analyst. It has no effect until confirmed.
+function suggestionBadge(parent,row){
+ if(row.suggested)badge(parent,'AI note','blue').title='Open the finding to check the quoted evidence.'
+}
+
 function panel(parent,title,{scope,cls=''}={}){
  const box=el(parent,'article',null,('panel '+cls).trim())
  if(title)sectionTitle(box,title,scope)

@@ -231,6 +231,7 @@ def test_openai_compatible_provider_uses_structured_tool_call():
     url, request = http.calls[0]
     assert url == "http://localhost:11434/v1/chat/completions"
     assert request["json"]["tool_choice"]["function"]["name"] == "triage"
+    assert not {"max_tokens", "max_completion_tokens"} & request["json"].keys()  # reasoning counts, too
     assert request["json"]["tools"][0]["function"]["strict"] is True
     assert "Authorization" not in request["headers"]
 

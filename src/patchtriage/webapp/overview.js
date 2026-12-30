@@ -111,7 +111,7 @@ function findingTable(parent,rows,wide=false){
   const signals=next();evidence(signals,row);discovery(signals,row)
   dotLabel(next(),...reaches[row.reach])
   const decision=next();decisionBadge(decision,row.decision);focusBadge(decision,row.policy)
-  if(wide)row.review?badge(next(),'Needs review','orange'):el(next(),'span','Confirmed','quiet')
+  if(wide){const s=next();row.review?badge(s,'Needs review','orange'):el(s,'span','Confirmed','quiet');suggestionBadge(s,row)}
  },openFinding).className='findings'
 }
 function overview(data,latest){

@@ -216,6 +216,10 @@ class AnthropicProvider:
                           + (getattr(usage, "cache_read_input_tokens", 0) or 0), usage.output_tokens)
         return anthropic_tool_input(response, tool["name"])
 
+    def check(self, model: str) -> None:
+        """Confirm the key and the model without a paid request."""
+        self.client.models.retrieve(model, timeout=20)
+
 
 class OpenAICompatibleProvider:
     """Adapter for OpenAI-compatible Chat Completions APIs."""
@@ -247,7 +251,18 @@ class OpenAICompatibleProvider:
                 "OPENAI_API_KEY or PATCHTRIAGE_AI_API_KEY is required for "
                 "the default OpenAI endpoint"
             )
-        self.client = client or httpx.Client(timeout=60)
+        # A model on the user's own computer can need minutes for one answer.
+        self.client = client or httpx.Client(
+            timeout=60 if self.base_url == OPENAI_DEFAULT_BASE_URL else 300)
+
+    def check(self, model: str) -> None:
+        """Confirm the key and the model without a paid request."""
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        response = self.client.get(f"{self.base_url}/models", headers=headers, timeout=20)
+        response.raise_for_status()
+        names = [item.get("id") for item in response.json().get("data") or []]
+        if names and model not in names and f"{model}:latest" not in names:
+            raise LookupError(model)
 
     def complete(self, *, model: str, system_prompt: str, payload: str,
                  tool: dict) -> dict:
@@ -306,6 +321,26 @@ class OpenAICompatibleProvider:
         raise RuntimeError(
             "OpenAI-compatible endpoint returned no triage tool call"
         )
+
+
+def check_provider() -> dict:
+    """Test the configured provider. The answer never contains its error text."""
+    try:
+        name = resolve_provider_name()
+        make_provider(name).check(resolve_model(name))
+    except LookupError:
+        return {"ok": False, "detail": "The model is not available"}
+    except Exception as exc:
+        code = (getattr(exc, "status_code", None)
+                or getattr(getattr(exc, "response", None), "status_code", None))
+        if code in (401, 403):
+            return {"ok": False, "detail": "API key rejected"}
+        if code == 404:
+            return {"ok": False, "detail": "The model or address was not found"}
+        if isinstance(exc, (RuntimeError, ValueError)) and not code:
+            return {"ok": False, "detail": "Not configured completely"}
+        return {"ok": False, "detail": f"HTTP {code}" if code else "No connection"}
+    return {"ok": True, "detail": "Connected, model available"}
 
 
 def make_provider(name: str | None = None, *,

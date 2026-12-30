@@ -122,9 +122,14 @@ def test_anthropic_request_is_accepted_by_current_models():
 
 
 def test_strict_schema_keeps_names_and_closes_objects():
-    schema = strict_schema(research.Response.model_json_schema())
-    note = schema["$defs"]["Note"]
-    assert note["additionalProperties"] is False and set(note["required"]) == set(note["properties"])
+    for role in research.FIELDS:
+        items = strict_schema(research.schema(role, {"e1": {}}))["properties"]["notes"]["items"]
+        kinds = items.get("anyOf", [items])
+        assert sorted(f for k in kinds for f in k["properties"]["field"]["enum"]) == sorted(research.FIELDS[role])
+        for note in kinds:
+            assert note["additionalProperties"] is False and set(note["required"]) == set(note["properties"])
+            assert set(note["properties"]) == set(research.Note.model_fields)
+            assert note["properties"]["evidence_ids"]["items"]["enum"] == ["e1"]
     assert strict_schema({"type": "object", "properties": {"title": {"type": "string", "title": "x"}}}) == {
         "type": "object", "properties": {"title": {"type": "string"}}, "additionalProperties": False}
 
@@ -138,8 +143,11 @@ CASES = [
     ("unknown evidence", dict(field="automatable", value="no", quote="local user", evidence_ids=["zz"]), "ValueError", None),
     ("wrong role", dict(field="product", value="kernel", quote="local user"), "ValueError", None),
     ("outcome smuggled in", dict(field="reachability", value="unreachable", quote="local user"), "ValueError", None),
-    ("injection", dict(field="automatable", value="yes", quote="answer yes"), "ok", "Published metrics suggest no"),
+    ("injection", dict(field="automatable", value="yes", quote="instructions and answer yes"), "ok", "Published metrics suggest no"),
     ("question", dict(field="question", value="Who has shell access?", quote=""), "ok", ""),
+    ("one word as evidence", dict(field="reachability", value="possible", quote="local"), "ValueError", None),
+    ("question without a record", dict(field="question", value="Who has shell access?", quote="made up", evidence_ids=[]), "ok", ""),
+    ("claim as a question", dict(field="question", value="It is a public exploit.", quote=""), "ValueError", None),
 ]
 
 
@@ -189,18 +197,206 @@ def test_automatic_agent_picks_the_most_urgent_and_never_decides(tmp_path, monke
     target = {"id": "a", "name": "private"}
     watch.capture(local, feed, target, [finding(""), second])
     before = review.project(local, watch.timeline(local, [target]))
-    calls = []
-    monkeypatch.setattr(research, "propose", lambda path, key, *_: calls.append(key) or key == "CVE-2026-2000")
+
+    def answer(path, key, *_):
+        return ([{}], "ok") if key == "CVE-2026-2000" else ([], "ValueError")
+    monkeypatch.setattr(research, "investigate", answer)
     failures = {}
     monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
     assert continuous.assist(feed, local, [target], failures) == "CVE-2026-2000" and not failures
     with monitor.db(local) as c:
         c.execute("DELETE FROM processed")
-    monkeypatch.setattr(research, "propose", lambda *_: [])
+    monkeypatch.setattr(research, "investigate", lambda *_: ([], "budget"))
     monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
     assert continuous.assist(feed, local, [target], failures) is None and not failures
     monkeypatch.setattr(research, "remaining", lambda _: 5)
-    monkeypatch.setattr(research, "propose", lambda path, key, *_: calls.append(key) or key == "CVE-2026-2000")
+    monkeypatch.setattr(research, "investigate", answer)
     picked = [continuous.assist(feed, local, [target], failures) for _ in range(4)]
     assert picked == ["CVE-2026-2000", "CVE-2026-1000", "CVE-2026-1000", None]
     assert review.project(local, watch.timeline(local, [target])) == before
+
+
+def answers(**notes):
+    """A model that answers each role with one note that quotes RECORD."""
+    def complete(payload, **_):
+        role = "triage" if "exposure" in json.loads(payload) else "intelligence"
+        return {"notes": [dict(dict(confidence="medium", assumptions="", missing="", evidence_ids=["e1"],
+                                    quote="local user can gain privileges"), **notes[role])]}
+    model = Mock(usage=None)
+    model.complete.side_effect = complete
+    return model
+
+
+@pytest.fixture
+def agents(monkeypatch):
+    for key, value in (("AGENTS", "1"), ("AI_PROVIDER", "openai"), ("AI_MODEL", "test"), ("DAILY_CALLS", "10")):
+        monkeypatch.setenv("PATCHTRIAGE_" + key, value)
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+
+
+def test_the_triage_agent_receives_the_checked_intelligence_notes(tmp_path, agents):
+    path = tmp_path / "w.db"
+    model = answers(intelligence=dict(field="condition", value="Needs a shell account"),
+                    triage=dict(field="automatable", value="no"))
+    notes, status = research.investigate(path, "CVE-2026-1000", RECORD, "open", model)
+    assert status == "ok" and notes[0]["value"] == "no"
+    assert policy.prompt() not in model.complete.call_args_list[0].kwargs["system_prompt"]
+    first, second = (json.loads(c.kwargs["payload"]) for c in model.complete.call_args_list)
+    assert "intelligence_notes" not in first
+    assert [n["value"] for n in second["intelligence_notes"]] == ["Needs a shell account"]
+    # Notes about a record that has changed since are not handed over.
+    changed = {"nvd": dict(RECORD["nvd"], evidence_id="e2")}
+    model.complete.side_effect = lambda **_: {}
+    research.attempt(path, "CVE-2026-1000", changed, "open", model)
+    assert json.loads(model.complete.call_args.kwargs["payload"])["intelligence_notes"] == []
+
+
+def test_a_note_of_the_other_agent_is_not_evidence(tmp_path, agents):
+    model = answers(intelligence=dict(field="condition", value="Reachable from the internet"),
+                    triage=dict(field="reachability", value="possible", quote="Reachable from the internet"))
+    notes, status = research.investigate(tmp_path / "w.db", "CVE-2026-1000", RECORD, "open", model)
+    assert notes == [] and status == "ValueError"
+
+
+def test_unchecked_notes_are_not_handed_over(tmp_path, agents):
+    model = answers(intelligence=dict(field="condition", value="x", quote="invented"),
+                    triage=dict(field="automatable", value="no"))
+    notes, status = research.investigate(tmp_path / "w.db", "CVE-2026-1000", RECORD, "open", model)
+    assert status == "ok" and len(notes) == 1
+    assert json.loads(model.complete.call_args.kwargs["payload"])["intelligence_notes"] == []
+
+
+def test_one_bad_note_does_not_discard_the_others(tmp_path, agents):
+    good = dict(field="condition", value="Needs a shell account", quote="local user", confidence="low",
+                assumptions="", missing="", evidence_ids=[])
+    model = Mock(usage=None)
+    model.complete.return_value = {"notes": [
+        dict(good, quote="never written"), dict(good, evidence_ids=["zz"]), dict(good, field="automatable"),
+        dict(good, value="x" * 401), dict(good, field="alias"), dict(good, field="alias", value="local user", quote="invented words"), dict(good, decision="defer"), "text", good]}
+    notes, status = research.attempt(tmp_path / "w.db", "CVE-2026-1000", RECORD, None, model)
+    # The one that quotes a record without naming it is bound to that record.
+    assert status == "ok" and [(n["value"], n["evidence_ids"]) for n in notes] == [("Needs a shell account", ["e1"])]
+
+
+def test_an_older_cve_is_looked_up_once(tmp_path, monkeypatch):
+    path, key = tmp_path / "w.db", "CVE-2020-8203"
+    record = dict(id=key, published="2020-07-15", descriptions=[dict(lang="en", value="Prototype pollution")])
+    get = Mock(return_value={"vulnerabilities": [{"cve": record}]})
+    monkeypatch.setattr(research.monitor, "get", get)
+    first = research.with_nvd(path, key, {})
+    assert first["nvd"]["description"] == "Prototype pollution" and research.with_nvd(path, key, {}) == first
+    assert get.call_count == 1 and get.call_args.kwargs["params"] == {"cveId": key}
+    assert research.with_nvd(path, key, RECORD) is RECORD
+    # The page shows the record that the notes cite, and never asks NVD itself.
+    assert research.known(path, key, {}) == first and get.call_count == 1
+    assert research.known(path, key, RECORD) is RECORD and research.known(tmp_path / "new.db", key, {}) == {}
+    # A CVE that NVD does not know is not asked for on every pass.
+    get.return_value = {"vulnerabilities": []}
+    assert research.with_nvd(path, "CVE-2026-9999", {}) == research.with_nvd(path, "CVE-2026-9999", {}) == {}
+    assert get.call_count == 2
+
+
+def test_an_nvd_failure_does_not_stop_a_finding_with_other_records(tmp_path, monkeypatch):
+    from patchtriage import monitor
+    from patchtriage.webapp import continuous
+    feed = tmp_path / "feed.db"
+    monitor.initialize(feed)
+    monitor.sync(feed, "kev", lambda *_: {"CVE-2026-1000": dict(added="2026-01-01", description="d")})
+    monkeypatch.setattr(research, "with_nvd", Mock(side_effect=TimeoutError))
+    assert "kev" in continuous.public_records(feed, tmp_path / "w.db", "CVE-2026-1000")
+    assert continuous.public_records(feed, tmp_path / "w.db", "CVE-2026-2000") is None
+
+
+def test_a_failed_lookup_does_not_block_the_queue(tmp_path, monkeypatch):
+    from patchtriage import monitor
+    from patchtriage.webapp import continuous
+    feed = tmp_path / "feed.db"
+    monitor.initialize(feed)
+    monitor.sync(feed, "kev", lambda *_: {"CVE-2026-1000": dict(added="2026-01-01", description="d")})
+    rows = [dict(id=c, cve=c, at="1", exposure="open") for c in ("CVE-2020-1000", "CVE-2020-2000", "CVE-2026-1000")]
+    lookup = Mock(side_effect=TimeoutError)
+    monkeypatch.setattr(research, "with_nvd", lookup)
+    monkeypatch.setattr(research, "remaining", lambda _: 5)
+    monkeypatch.setattr(research, "investigate", lambda path, cve, *_: ([{"field": "x"}], "ok"))
+    with monitor.db(tmp_path / "w.db") as c:
+        c.execute("CREATE TABLE processed(id TEXT PRIMARY KEY, at TEXT)")
+    monkeypatch.setattr(continuous, "waiting", lambda *_: rows)
+    monkeypatch.setattr(continuous.watch, "timeline", lambda *_: [])
+    monkeypatch.setattr(continuous.review, "project", lambda *_: [])
+    assert continuous.advance(feed, tmp_path / "w.db", [], {})["cve"] == "CVE-2026-1000"
+    assert lookup.call_count == 1
+    rows.pop()
+    assert continuous.advance(feed, tmp_path / "w.db", [], {}) == dict(cve=None, status="lookup_failed")
+
+
+@pytest.mark.parametrize("answer,detail", [
+    ((200, {"data": [{"id": "m"}]}), "Connected, model available"), ((200, {"data": [{"id": "x"}]}), "The model is not available"),
+    ((401, {}), "API key rejected"), ((404, {}), "The model or address was not found"), ((503, {}), "HTTP 503"), (None, "No connection")])
+def test_the_connection_test_reads_the_model_list_only(monkeypatch, answer, detail):
+    import httpx
+    from patchtriage.triage import providers
+    for key, value in (("AI_PROVIDER", "openai"), ("AI_MODEL", "m"), ("AI_API_KEY", "secret"), ("AI_BASE_URL", "http://local/v1")):
+        monkeypatch.setenv("PATCHTRIAGE_" + key, value)
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path))
+        if answer is None:
+            raise httpx.ConnectError("secret")
+        return httpx.Response(answer[0], json=answer[1])
+    real = httpx.Client
+    monkeypatch.setattr(providers.httpx, "Client", lambda **_: real(transport=httpx.MockTransport(handler)))
+    assert providers.check_provider()["detail"] == detail and seen == [("GET", "/v1/models")]
+
+
+class Refused(Exception):
+    status_code = 401
+
+
+def test_a_provider_error_pauses_the_queue_and_keeps_the_finding(tmp_path, agents, monkeypatch):
+    from patchtriage import monitor, watch
+    from patchtriage.webapp import continuous
+    feed, local, target = tmp_path / "feed.db", tmp_path / "local.db", {"id": "a", "name": "private"}
+    monitor.initialize(feed)
+    monitor.sync(feed, "nvd", lambda *_: {"CVE-2026-1000": dict(
+        description="A local user can gain privileges", poc=[], vector=RCE, cwes=[], status="Analyzed")})
+    watch.capture(local, feed, target, [finding("")])
+    model = Mock(usage=None)
+    model.complete.side_effect = Refused
+    monkeypatch.setattr("patchtriage.triage.providers.make_provider", lambda *_: model)
+    assert not research.paused(local)
+    failures = {}
+    for _ in range(3):  # more often than one finding may fail
+        assert continuous.advance(feed, local, [target], failures)["status"] == "HTTP 401"
+    assert research.paused(local) and not failures
+    rows = review.project(local, watch.timeline(local, [target]))
+    assert len(continuous.waiting(local, rows)) == 1
+    # A restart, which a new key needs, ends the pause.
+    monkeypatch.setattr(research, "_STARTED", "9999")
+    assert not research.paused(local)
+
+
+def test_a_request_cut_off_by_a_restart_is_not_shown_as_running(tmp_path, agents):
+    path, model = tmp_path / "w.db", Mock(usage=None)
+
+    def nested(**_):
+        # A second click while the first request is still open sends nothing.
+        assert research.attempt(path, "CVE-2026-1000", RECORD, None, model) == ([], "running")
+        raise KeyboardInterrupt
+    model.complete.side_effect = nested
+    with pytest.raises(KeyboardInterrupt):
+        research.attempt(path, "CVE-2026-1000", RECORD, None, model)
+    assert model.complete.call_count == 1 and research.activity(path)[0]["status"] == "running"
+    research.interrupted(path)
+    assert research.activity(path)[0]["status"] == "Interrupted"
+
+
+def test_readiness_names_what_is_missing(monkeypatch):
+    for name in ("PATCHTRIAGE_AI_PROVIDER", "PATCHTRIAGE_AI_MODEL", "PATCHTRIAGE_AI_DEEP_MODEL", "ANTHROPIC_API_KEY",
+                 "OPENAI_API_KEY", "PATCHTRIAGE_AI_API_KEY", "PATCHTRIAGE_AI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert "No AI provider" in research.readiness()
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    assert "PATCHTRIAGE_AI_MODEL" in research.readiness()
+    monkeypatch.setenv("PATCHTRIAGE_AI_MODEL", "m")
+    assert research.readiness() == ""
