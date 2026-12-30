@@ -294,7 +294,7 @@ function settings(data){
   el(next,'span',r.progress?'Running':r.interval_minutes&&r.next?until(r.next):'—')
   const label=sourceNames[r.source]||r.source,act=(text,run,reload)=>{
    const b=button(actions,text,async()=>{
-    b.disabled=true;out.textContent='';try{out.textContent=await run();if(reload)setTimeout(refresh,2000)}catch{out.textContent='Failed'}finally{b.disabled=false}
+    b.disabled=true;out.textContent='';try{out.textContent=await run();if(reload)setTimeout(refresh,2000)}catch{out.textContent='Failed'}finally{b.disabled=false;b.focus()}
    },{kind:'small'})
    b.setAttribute('aria-label',text+': '+label)
   }

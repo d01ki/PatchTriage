@@ -370,7 +370,8 @@ def worker(path, stop, changed, fetch=get):
     with db(path) as c:
         c.execute("DELETE FROM schedule")
         c.execute("DELETE FROM evidence WHERE source='epss' AND current=0")
-        c.execute("DELETE FROM changes WHERE source='epss'")
+        # Keep the newest id: SQLite would reuse it, below the workspaces' cursors.
+        c.execute("DELETE FROM changes WHERE source='epss' AND id<(SELECT max(id) FROM changes)")
         for row in c.execute("SELECT source,success,count FROM runs WHERE success IS NOT NULL"):
             if row[0] in ("epss", "cve", "exploitdb") and not row[2]:
                 continue
@@ -392,8 +393,7 @@ def worker(path, stop, changed, fetch=get):
                 active[name] = threading.Thread(target=run,args=(name,interval,loader),daemon=True)
                 active[name].start()
         changed()
+        # At least one second, because a requested source may not be able to start yet.
         for _ in range(10):
-            if _requested or stop.wait(1):
+            if stop.wait(1) or _requested:
                 break
-        if _requested and all(n in active and active[n].is_alive() for n in _requested):
-            stop.wait(1)

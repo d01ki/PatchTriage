@@ -135,6 +135,8 @@ def validate_nvd_key(key: str) -> tuple[bool, str]:
     try:
         r = httpx.get(NVD, timeout=30, params={"resultsPerPage": 1},
                       headers={"apiKey": key})
+    except UnicodeEncodeError:
+        return False, "the key contains characters that no NVD key has - copy it again"
     except httpx.HTTPError as exc:
         return False, f"network error: {type(exc).__name__}"
     if r.status_code == 200:

@@ -71,6 +71,8 @@ def classify(vector: str, cwes=()) -> dict:
     """The vulnerability class and the published facts behind it (CVSS v2 to v4)."""
     m = _metrics(vector)
     impact = [m.get("V" + k, m.get(k)) for k in "CIA"]
+    if "VC" in m:  # CVSS v4 rates the systems behind the vulnerable one separately
+        impact = [max(v, m.get("S" + k, "N"), key="NLH".find) if v else v for v, k in zip(impact, "CIA")]
     if m.get("AV") not in ("N", "A", "L", "P") or None in impact:
         # An incomplete vector must not look like a low-impact vulnerability.
         return {"key": "unknown", "label": CLASSES["unknown"], "evidence": ["No complete CVSS vector was published"]}

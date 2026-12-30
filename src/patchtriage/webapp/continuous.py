@@ -42,6 +42,8 @@ def assist(path,local,assets,failures):
               and research.propose(local,row["cve"],records,row["exposure"]))
         mark = (row["id"],row["at"])
         if not ok:
+            if research.remaining(local) <= 0:
+                return None  # The budget ran out. That says nothing about this finding.
             failures[mark] = failures.get(mark,0)+1
         if ok or failures[mark] >= research.ATTEMPTS:
             failures.pop(mark,None)

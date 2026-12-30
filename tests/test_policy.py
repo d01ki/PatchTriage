@@ -39,6 +39,8 @@ def finding(vector=RCE, cwes=(), **extra):
     ("AV:N/AC:L/Au:S/C:P/I:P/A:P", [], "authenticated"),
     ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", [], "unauth_rce"),
     ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", [], "client"),
+    ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:H/SI:H/SA:H", [], "unauth_rce"),
+    ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:H", [], "dos"),
     ("", ["CWE-94"], "unknown"), ("garbage", [], "unknown"),
 ])
 def test_classes(vector, cwes, expected):
@@ -190,6 +192,15 @@ def test_automatic_agent_picks_the_most_urgent_and_never_decides(tmp_path, monke
     calls = []
     monkeypatch.setattr(research, "propose", lambda path, key, *_: calls.append(key) or key == "CVE-2026-2000")
     failures = {}
+    monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
+    assert continuous.assist(feed, local, [target], failures) == "CVE-2026-2000" and not failures
+    with monitor.db(local) as c:
+        c.execute("DELETE FROM processed")
+    monkeypatch.setattr(research, "propose", lambda *_: [])
+    monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
+    assert continuous.assist(feed, local, [target], failures) is None and not failures
+    monkeypatch.setattr(research, "remaining", lambda _: 5)
+    monkeypatch.setattr(research, "propose", lambda path, key, *_: calls.append(key) or key == "CVE-2026-2000")
     picked = [continuous.assist(feed, local, [target], failures) for _ in range(4)]
     assert picked == ["CVE-2026-2000", "CVE-2026-1000", "CVE-2026-1000", None]
     assert review.project(local, watch.timeline(local, [target])) == before

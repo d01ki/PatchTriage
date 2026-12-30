@@ -181,3 +181,43 @@ def test_manual_sync_is_limited(path, monkeypatch):
     assert feeds.request_sync(path, "nvd") == "running"
     assert feeds.overview(path)["runs"]["nvd"]["progress"] == [3, 16]
     feeds._requested.clear()
+
+
+def run_worker(path, monkeypatch, changed):
+    monkeypatch.setattr(feeds, "sync", lambda *_: False)
+    stop = threading.Event()
+    thread = threading.Thread(target=feeds.worker, args=(path, stop, changed), daemon=True)
+    thread.start()
+    return stop, thread
+
+
+def test_a_source_that_cannot_start_does_not_spin(path, monkeypatch):
+    rounds = []
+    monkeypatch.setattr(feeds, "_requested", {"epss"})  # no CVE is known yet
+    stop, thread = run_worker(path, monkeypatch, lambda: rounds.append(1))
+    time.sleep(1.5)
+    stop.set()
+    thread.join(5)
+    assert not thread.is_alive() and 1 <= len(rounds) <= 3
+
+
+def test_cleanup_never_reuses_change_ids(path, monkeypatch):
+    seed(path, KEY)
+    with monitor.db(path) as c:
+        for _ in range(5):
+            c.execute("INSERT INTO changes(cve,source) VALUES(?,'epss')", (KEY,))
+        cursor = c.execute("SELECT max(id) FROM changes").fetchone()[0]
+    ready = threading.Event()
+    stop, thread = run_worker(path, monkeypatch, ready.set)
+    assert ready.wait(5)
+    stop.set()
+    thread.join(5)
+    seed(path, KEY, "CVE-2026-2000")
+    with monitor.db(path) as c:
+        assert c.execute("SELECT max(id) FROM changes").fetchone()[0] > cursor
+        assert c.execute("SELECT count(*) FROM changes WHERE source='epss'").fetchone()[0] == 1
+
+
+def test_setup_rejects_a_key_it_cannot_send():
+    from patchtriage.config import validate_nvd_key
+    assert validate_nvd_key("\uff21\uff22")[0] is False
