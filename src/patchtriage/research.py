@@ -70,6 +70,30 @@ def product_notes(path, records):
                  (datetime.now(UTC)-timedelta(days=30)).isoformat()))]
 
 
+def suggestions(path, key):
+    """The newest valid answer of each role. Older prompt versions are not shown."""
+    prepare(path)
+    with db(path) as c:
+        rows = c.execute("SELECT role,at,model,answer FROM research WHERE cve=? AND status='ok' "
+                         "AND version=? ORDER BY id",(key,PROMPT)).fetchall()
+    newest = {r["role"]:r for r in rows}
+    return [dict(n,role=r["role"],at=r["at"],model=r["model"])
+            for r in newest.values() for n in json.loads(r["answer"])]
+
+
+def budget():
+    """Provider requests per UTC day and workspace. An invalid value means none."""
+    value = os.getenv("PATCHTRIAGE_DAILY_CALLS") or "10"
+    return min(500,int(value)) if value.isascii() and value.isdigit() else 0
+
+
+def remaining(path):
+    prepare(path)
+    with db(path) as c:
+        return budget() - c.execute("SELECT count(*) FROM research WHERE at>=?",
+                                    (datetime.now(UTC).isoformat()[:10],)).fetchone()[0]
+
+
 def activity(path):
     prepare(path)
     with db(path) as c:
@@ -99,7 +123,7 @@ def propose(path, key, records, context=None, provider=None):
     model = resolve_model(name)
     day = datetime.now(UTC).isoformat()
     fp = digest([name,model,PROMPT,role,payload])
-    limit = max(0,min(500,int(os.getenv("PATCHTRIAGE_DAILY_CALLS") or "10")))
+    limit = budget()
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
         prior = c.execute("SELECT answer FROM research WHERE fingerprint=? AND status='ok' "

@@ -4,7 +4,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from .. import config, feeds, monitor, research, review, targets, watch
+from .. import config, feeds, monitor, policy, research, review, targets, watch
 
 log = logging.getLogger(__name__)
 ACTIVE = False
@@ -17,6 +17,38 @@ def feed():
 
 def private(workspace):
     return targets.targets_dir(workspace) / "decisions.sqlite3"
+
+
+def assist(path,local,assets,failures):
+    """Research at most one finding: the most urgent one with unconfirmed inputs.
+
+    Agents only store suggestions. A finding that keeps failing is set aside
+    until its evidence changes, so it cannot use up the budget or block others.
+    """
+    if research.remaining(local) <= 0:
+        return None
+    with monitor.db(local) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS processed(id TEXT PRIMARY KEY, at TEXT)")
+        done = {(r["id"],r["at"]) for r in c.execute("SELECT * FROM processed")}
+    rows = [r for r in review.project(local,watch.timeline(local,assets))
+            if r["latest"] and r["missing"] and (r["id"],r["at"]) not in done]
+    order = ("Immediate","Out-of-Cycle","Scheduled","Defer")
+    rows.sort(key=lambda r: (order.index(r["decision"]),-policy.RANK[r["policy"]["focus"]],r["cve"]))
+    for row in rows:
+        records = monitor.read(path,row["cve"])
+        if not records:
+            continue
+        ok = (research.propose(local,row["cve"],records)
+              and research.propose(local,row["cve"],records,row["exposure"]))
+        mark = (row["id"],row["at"])
+        if not ok:
+            failures[mark] = failures.get(mark,0)+1
+        if ok or failures[mark] >= research.ATTEMPTS:
+            failures.pop(mark,None)
+            with monitor.db(local) as c:
+                c.execute("INSERT OR REPLACE INTO processed VALUES(?,?)",mark)
+        return row["cve"]
+    return None
 
 
 def start(host,stop):
@@ -42,35 +74,12 @@ def start(host,stop):
 
     def automatic():
         # Separate from synchronization so a stalled model cannot block KEV.
+        failures = {}
         while not stop.wait(30):
             for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
                 try:
-                    if not local.is_file():
-                        continue
-                    workspace = local.parent.parent.name
-                    assets = targets.load_targets(workspace)
-                    rows = review.project(local,watch.timeline(local,assets))
-                    with monitor.db(local) as c:
-                        c.execute("CREATE TABLE IF NOT EXISTS processed(id TEXT PRIMARY KEY, at TEXT)")
-                    for row in rows:
-                        if not row["latest"] or stop.is_set():
-                            continue
-                        with monitor.db(local) as c:
-                            if c.execute("SELECT 1 FROM processed WHERE id=? AND at=?",
-                                         (row["id"],row["at"])).fetchone():
-                                continue
-                        key = row["cve"]
-                        records = monitor.read(path,key)
-                        if not records:
-                            continue
-                        if not research.propose(local,key,records):
-                            break
-                        if not research.propose(local,key,records,row["exposure"]):
-                            break
-                        with monitor.db(local) as c:
-                            c.execute("INSERT OR REPLACE INTO processed VALUES(?,?)",
-                                      (row["id"],row["at"]))
-                        break
+                    if local.is_file():
+                        assist(path,local,targets.load_targets(local.parent.parent.name),failures)
                 except Exception as exc:
                     log.warning("Automatic review failed: %s",type(exc).__name__)
 
@@ -118,7 +127,9 @@ def state(workspace,url):
                     agents=os.getenv("PATCHTRIAGE_AGENTS")=="1",
                     automatic=os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1",
                     provider=os.getenv("PATCHTRIAGE_AI_PROVIDER",""),
-                    daily=os.getenv("PATCHTRIAGE_DAILY_CALLS") or "10"))
+                    daily=str(research.budget()),
+                    criteria=dict(version=policy.VERSION,
+                        rules=[(policy.FOCUS[level],text) for level,text in policy.CRITERIA])))
 
 
 def vulnerability(workspace,url):
@@ -133,6 +144,7 @@ def vulnerability(workspace,url):
     agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
     return dict(cve=key,feeds=feeds_,decisions=review.project(local,rows,detail=True),
                 knowledge=research.product_notes(local,feeds_) if agents else [],
+                notes=research.suggestions(local,key) if agents else [],
                 settings=dict(agents=agents))
 
 

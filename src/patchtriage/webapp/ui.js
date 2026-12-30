@@ -73,6 +73,11 @@ const palette=['var(--red)','var(--amber)','var(--blue)','var(--grey)']
 const reaches={reachable:['Confirmed','var(--red)'],possible:['Possible','var(--amber)'],unknown:['Unknown','var(--grey)'],unreachable:['Unreachable','var(--green)']}
 function badge(parent,text,tone=''){return el(parent,'span',text,('badge '+tone).trim())}
 function decisionBadge(parent,decision){return badge(parent,decision,'level-'+priorities.indexOf(decision))}
+// Order inside one SSVC decision. See policy.py for the criteria.
+const focusOrder=['first','normal','watch']
+function focusBadge(parent,policy){
+ if(policy&&policy.focus!=='normal')badge(parent,policy.focus_label,policy.focus==='first'?'purple':'').title=policy.reason
+}
 function dotLabel(parent,label,color){
  const item=el(parent,'div',null,'dot-label')
  el(item,'i').style.background=color

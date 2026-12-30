@@ -870,7 +870,7 @@ _TEMPLATE = r"""<!doctype html>
             </div>
             <label class="ssvcfield" id="fw-exposure">
               <span class="fieldq">Who can reach it?</span>
-              <select id="f-exposure"><option value="unknown" selected>Not assessed</option><option value="open">Open</option><option value="controlled">Controlled</option><option value="small">Small</option></select>
+              <select id="f-exposure"><option value="unknown" selected>Not assessed</option><option value="open">Open: internet-facing</option><option value="controlled">Controlled: internal, e.g. backend database</option><option value="small">Small: local or client only</option></select>
               <span class="fieldnow" id="d-exposure"></span>
             </label>
             <label class="ssvcfield" id="fw-mission">

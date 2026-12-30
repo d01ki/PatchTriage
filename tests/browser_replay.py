@@ -1,13 +1,18 @@
 """Run with Playwright and an editable install. Only a temporary workspace is used."""
+import re
+import sys
 import tempfile
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from playwright.sync_api import expect, sync_playwright
 
 from patchtriage import monitor, targets, watch
+from patchtriage.models import Finding
 from patchtriage.webapp import continuous, server
 from test_continuous import catalog, sample
+
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else ""
 
 
 def scenario(page, url):
@@ -78,6 +83,47 @@ def decision_path_layout(page, url):
     print("Decision path layout OK")
 
 
+def suggestions(page, url):
+    """An agent answer fills the form. Only the analyst's confirmation changes the decision."""
+    cve = "CVE-2026-4321"
+    monitor.sync(continuous.feed(), "nvd", lambda *_: {cve: dict(
+        description="A local user can gain privileges.", published="2026-05-04T10:00:00.000", status="Analyzed",
+        cvss=7.8, vector="CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", cwes=["CWE-269"], poc=[],
+        url="https://nvd.nist.gov/vuln/detail/" + cve)})
+    evidence_id = monitor.read(continuous.feed(), cve)["nvd"]["evidence_id"]
+    note = dict(field="automatable", value="no", quote="A local user can gain privileges", confidence="medium",
+                assumptions="", missing="Who has shell access", evidence_ids=[evidence_id])
+    model = Mock(usage=None)
+    model.complete.return_value = {"notes": [note, dict(note, value="yes")]}
+    page.goto(url)
+    expect(page.locator("#monitor h1")).to_have_text("Overview")
+    session = next(c["value"] for c in page.context.cookies() if c["name"] == server.SESSION_COOKIE)
+    target = targets.add_target("workstation", workspace_id=session)
+    continuous.register(session, target, [Finding(
+        key="s", vuln_id=cve, package={"name": "tool", "version": "1"}, asset={"identifier": "workstation"})])
+    with patch.dict("os.environ", PATCHTRIAGE_AGENTS="1", PATCHTRIAGE_AI_PROVIDER="openai",
+                    PATCHTRIAGE_AI_MODEL="test"), patch("patchtriage.triage.providers.make_provider", lambda _: model):
+        page.goto(url + "vulnerability?cve=" + cve)
+        expect(page.locator(".facts")).to_contain_text(["Local access required"])
+        before = page.locator(".route").inner_text()
+        page.get_by_role("button", name="Suggest assessment").click()
+        # One offer from published metrics, one from the agent. The contradicting answer has none.
+        offers = page.get_by_role("button", name="Use in review")
+        expect(offers).to_have_count(2)
+        expect(page.locator("#monitor main")).to_contain_text("Published metrics suggest no")
+        assert page.locator(".route").inner_text() == before
+        offers.nth(0).click()
+        evidence = page.get_by_placeholder("Trace, configuration or ticket")
+        expect(evidence).to_have_value(re.compile("local"))
+        expect(page.get_by_role("combobox", name="Automatable")).to_have_value("no")
+        if SHOTS:
+            page.set_viewport_size({"width": 1440, "height": 1500})
+            page.screenshot(path=SHOTS + "/review.png")
+        page.get_by_role("button", name="Confirm and reassess").click()
+        expect(page.locator(".route")).to_contain_text("A:No")
+    print("Suggestion, analyst confirmation and reassessment OK")
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp, patch.dict(
         "os.environ", PATCHTRIAGE_CONFIG_DIR=tmp, PATCHTRIAGE_DEPLOYMENT_MODE="local",
@@ -92,6 +138,7 @@ def main():
                 url = f"http://127.0.0.1:{httpd.server_port}/"
                 scenario(browser.new_page(), url)
                 decision_path_layout(browser.new_page(), url)
+                suggestions(browser.new_page(), url)
                 browser.close()
             finally:
                 httpd.shutdown()

@@ -23,13 +23,13 @@ AUTH_BYPASS = {287, 288, 289, 290, 294, 302, 303, 304, 305, 306, 322, 384, 425, 
                798, 862, 863, 1390, 1391, 1392, 1393}
 
 CLASSES = {
-    "unauth_rce": "Unauthenticated RCE or takeover",
+    "unauth_rce": "Unauth. RCE or takeover",
     "auth_bypass": "Authentication bypass",
-    "remote_unauth": "Unauthenticated remote access to data",
-    "remote_limited": "Unauthenticated, limited impact",
+    "remote_unauth": "Unauth. data access",
+    "remote_limited": "Unauth., limited impact",
     "authenticated": "Requires an account",
     "adjacent": "Adjacent network only",
-    "client": "Client side, needs a user action",
+    "client": "Needs user interaction",
     "local": "Local access required",
     "dos": "Denial of service only",
     "unknown": "Not classified",

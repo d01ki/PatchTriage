@@ -286,6 +286,11 @@ body .workspace{display:block}
 .external .icon{flex:none}
 .note{margin-top:12px;padding:12px 14px;border:1px solid var(--stroke);border-radius:10px;background:var(--canvas)}
 .note .badge{margin-left:10px}
+.note blockquote{margin:6px 0;padding-left:10px;border-left:3px solid var(--stroke);overflow-wrap:anywhere}
+.note .btn{margin-top:8px}
+.findings td .badge+.badge{margin-left:6px}
+.findings .class-name{display:block;margin-top:2px;color:var(--secondary);font-size:13px}
+.note small{display:block}
 .note :is(p,small){color:var(--secondary)}
 .log{border-top:1px solid var(--line-soft)}
 .log summary{display:flex;align-items:center;gap:14px;min-height:48px;cursor:pointer}

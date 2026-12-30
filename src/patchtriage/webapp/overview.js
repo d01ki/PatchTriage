@@ -104,12 +104,13 @@ function findingTable(parent,rows,wide=false){
  const columns=['Vulnerability','Product',...(wide?['Asset']:[]),'Evidence','Reachability','SSVC decision',...(wide?['Status']:[])]
  table(parent,columns,rows,(row,cells)=>{
   const next=()=>cells.shift()
-  idButton(next(),row.cve,()=>openFinding(row))
+  const id=next();idButton(id,row.cve,()=>openFinding(row))
+  if(wide&&row.policy&&row.policy.class!=='unknown')el(id,'small',row.policy.class_label,'class-name')
   const product=next();el(product,'span',row.package);if(wide)el(product,'span',row.version,'quiet')
   if(wide)el(next(),'span',row.target)
   evidence(next(),row)
   dotLabel(next(),...reaches[row.reach])
-  decisionBadge(next(),row.decision)
+  const decision=next();decisionBadge(decision,row.decision);focusBadge(decision,row.policy)
   if(wide)row.review?badge(next(),'Needs review','orange'):el(next(),'span','Confirmed','quiet')
  },openFinding).className='findings'
 }

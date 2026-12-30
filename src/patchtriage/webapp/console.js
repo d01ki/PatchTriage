@@ -16,7 +16,8 @@ const navigate=name=>visit(routes[name])
 function openAsset(id){navigate('Assets');selectTarget(id)}
 
 const reachOrder=['reachable','possible','unknown','unreachable']
-const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||b.kev-a.kev||b.poc-a.poc||
+const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||
+ focusOrder.indexOf(a.policy?.focus)-focusOrder.indexOf(b.policy?.focus)||b.kev-a.kev||b.poc-a.poc||
  reachOrder.indexOf(a.reach)-reachOrder.indexOf(b.reach)||(a.cve<b.cve?1:a.cve>b.cve?-1:0)
 const findings=data=>data.decisions.filter(r=>r.latest).sort(byPriority)
 
