@@ -20,7 +20,39 @@ def setup(path):
         CREATE INDEX IF NOT EXISTS latest ON history(id,seq);
         CREATE TABLE IF NOT EXISTS progress(id INTEGER PRIMARY KEY,cursor INTEGER);
         INSERT OR IGNORE INTO progress VALUES(1,0);
+        CREATE TABLE IF NOT EXISTS discovered(id TEXT PRIMARY KEY,at TEXT);
         """)
+
+
+def cve_of(finding):
+    return next((v for v in [finding.vuln_id,*finding.aliases] if CVE.fullmatch(v)), None)
+
+
+def entry(target, finding, key):
+    ident = digest([target["id"], finding.key, key, finding.package.purl, finding.package.version])
+    raw = finding.model_dump(mode="json",exclude={"triage","first_seen"})
+    return ident,target["id"],target.get("input_revision",0),key,dump(raw)
+
+
+def current(path, target):
+    """The findings watched for this revision of an asset, as (CVE, finding) pairs."""
+    with db(path) as c:
+        return [(r["cve"],json.loads(r["raw"])) for r in c.execute(
+            "SELECT cve,raw FROM watched WHERE enabled=1 AND target=? AND revision=?",
+            (target["id"],target.get("input_revision",0)))]
+
+
+def add(path, feed, target, findings, now):
+    """Add findings between triage runs. A finding already watched is left alone."""
+    with db(path) as c:
+        c.execute("BEGIN IMMEDIATE")
+        for finding in findings:
+            row = entry(target,finding,cve_of(finding))
+            added = c.execute("INSERT INTO watched VALUES(?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET "
+                              "revision=excluded.revision,raw=excluded.raw,enabled=1 WHERE enabled=0",row).rowcount
+            if added:
+                c.execute("INSERT OR REPLACE INTO discovered VALUES(?,?)",(row[0],now.isoformat()))
+                refresh(c,feed,"id=?",(row[0],))
 
 
 def capture(path, feed, target, findings):
@@ -31,15 +63,12 @@ def capture(path, feed, target, findings):
             with db(feed) as fresh:
                 cursor = fresh.execute("SELECT coalesce(max(id),0) FROM changes").fetchone()[0]
             c.execute("UPDATE progress SET cursor=?", (cursor,))
+        c.execute("DELETE FROM discovered WHERE id IN (SELECT id FROM watched WHERE target=?)", (target["id"],))
         c.execute("UPDATE watched SET enabled=0 WHERE target=?", (target["id"],))
         for finding in findings:
-            key = next((v for v in [finding.vuln_id,*finding.aliases] if CVE.fullmatch(v)), None)
-            if not key:
-                continue
-            ident = digest([target["id"], finding.key, key, finding.package.purl, finding.package.version])
-            raw = finding.model_dump(mode="json",exclude={"triage","first_seen"})
-            c.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?,?,1)",
-                      (ident,target["id"],target.get("input_revision",0),key,dump(raw)))
+            key = cve_of(finding)
+            if key:
+                c.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?,?,1)", entry(target,finding,key))
         refresh(c,feed,"target=?", (target["id"],))
 
 

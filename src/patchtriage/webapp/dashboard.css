@@ -226,7 +226,8 @@ body .workspace{display:block}
 .outcome-chip:hover{border-color:#c9c1f0}
 .outcome-chip[aria-pressed=true]{border-color:var(--purple);background:#f8f6ff}
 .view-settings td{white-space:nowrap}
-.view-settings td:last-child{text-align:right;white-space:nowrap}
+.view-settings td:last-child:has(.btn){text-align:right;white-space:nowrap}
+.view-settings .quiet+.table-wrap,.view-settings .table-wrap+.row{margin-top:12px}
 .view-settings td .quiet{margin-right:10px}
 .view-settings .btn+.quiet{margin:0 0 0 10px}
 .view-settings .list>.quiet{margin-top:12px}

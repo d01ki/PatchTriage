@@ -777,12 +777,36 @@ Start with `docker compose up -d --build gui` on the loopback interface. Use the
 |---|---|
 |PATCHTRIAGE_MONITOR=0|Disable the new local service|
 |NVD_API_KEY|Optional NVD header|
+|PATCHTRIAGE_SBOM_RECHECK=1|Match stored SBOMs against OSV.dev once a day. Off by default because it sends package names and versions to OSV.dev and package registries without a click. See below.|
 |PATCHTRIAGE_X_ENABLED=1 and X_BEARER_TOKEN|Opt into paid recent search. PATCHTRIAGE_X_LIMIT defaults to 20 results per request, clamped to 10–100. PATCHTRIAGE_X_QUERY changes the query. Partial windows are not complete trends.|
 |PATCHTRIAGE_X_POST_USD and PATCHTRIAGE_X_DAILY_USD|Required for X. Enter a conservative USD price per post and daily cap as positive decimals. Each request reserves the maximum number of results before sending. Reservations persist across restarts and timeouts until midnight UTC. Check actual billing with the provider.|
 |PATCHTRIAGE_INPUT_USD_PER_MILLION and PATCHTRIAGE_OUTPUT_USD_PER_MILLION|Agent Activity estimates USD from reported token counts and these two rates at call time. Cached tokens use the same input rate. Missing prices or usage appear as unknown.|
 |PATCHTRIAGE_AGENTS=1|Opt into analyst-triggered structured suggestions. Configure PATCHTRIAGE_AI_PROVIDER, credentials and model as described above.|
 |PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
 |PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
+
+### Daily SBOM check
+
+A triage run reports the CVEs known at that moment. Collected feeds update those
+findings, but a CVE published later is matched to your packages only by another
+run. With `PATCHTRIAGE_SBOM_RECHECK=1` PatchTriage asks OSV.dev again once a day
+while it is open, starting a day after the last triage run.
+
+- New CVEs are enriched, decided by the same SSVC table and added to Triage with
+  the **SBOM check** mark. The next triage run takes them over.
+- Existing decisions, reviews and reports are never changed, and a CVE missing
+  from the answer is not treated as fixed. The result page in Assets shows the
+  last triage run, so run triage again to update it.
+- OSV.dev receives the package names and versions. As in a triage run, packages
+  listed without an exact version are also looked up by name in their registry
+  (npm, PyPI and others). CVE sources receive only the new CVE IDs.
+- It checks the stored SBOM, not the current state of the system. Upload a new
+  SBOM after you change dependencies.
+- Only CycloneDX and SPDX files can be checked. For Trivy, Grype or OSV scanner
+  results, run the scanner again. Findings without a CVE ID are not monitored.
+- If OSV.dev or a registry is unreachable or partly fails, the check is retried after one hour, then at
+  growing intervals of up to a day. Settings shows the state of each asset and
+  **Check now**.
 
 Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. A request that fails is tried at most twice per day. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 

@@ -70,6 +70,8 @@ class OsvCoverage:
     # not necessarily what is deployed, so it never counts as complete.
     inferred_components: int = 0
     inferred_versions: list[dict[str, str]] = field(default_factory=list)
+    # Components left without a version because their registry did not answer.
+    unreachable_versions: int = 0
 
     @property
     def complete(self) -> bool:
@@ -363,7 +365,7 @@ def _component_query(component: Package) -> dict | None:
 
 def _resolve_versions(components: list[Package], client: httpx.Client
                       ) -> tuple[list[Package], list[dict[str, str]],
-                                 list[str]]:
+                                 list[str], int]:
     """Give components with only a constraint a concrete release to check.
 
     See ``versions`` for which release is chosen. The choice and its basis
@@ -380,7 +382,7 @@ def _resolve_versions(components: list[Package], client: httpx.Client
             requests.append(versions.Request(
                 index, ecosystem, _osv_name(component), constraint))
     if not requests:
-        return components, [], []
+        return components, [], [], 0
 
     results, errors = versions.resolve(requests, client)
     retrieved_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -399,7 +401,8 @@ def _resolve_versions(components: list[Package], client: httpx.Client
                          "constraint": request.constraint,
                          "version": result.version, "basis": result.basis,
                          "source": source})
-    return resolved, inferred, errors
+    return (resolved, inferred, errors,
+            sum(result.unreachable for result in results))
 
 
 def _query_ids(components: list[Package], client: httpx.Client,
@@ -507,10 +510,11 @@ def load_sbom_result(path: str | Path, asset: Asset | None = None,
     cache_updates: dict[str, dict] = {}
     findings: list[RawFinding] = []
     with httpx.Client(headers={"user-agent": "patchtriage"}) as client:
-        components, inferred, resolution_errors = _resolve_versions(
-            components, client)
+        components, inferred, resolution_errors, unreachable = (
+            _resolve_versions(components, client))
         query_result = _query_ids(components, client, progress)
         coverage = query_result.coverage
+        coverage.unreachable_versions = unreachable
         coverage.inferred_components = len(inferred)
         coverage.inferred_versions = inferred[:50]
         coverage.errors.extend(resolution_errors)

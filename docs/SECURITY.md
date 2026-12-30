@@ -21,7 +21,8 @@ their hashes. Reports run no script at all.
 ## What leaves your computer
 
 - Public CVE sources receive CVE IDs. OSV.dev and package registries receive
-  the package names and versions of an uploaded SBOM.
+  the package names and versions of an uploaded SBOM. This happens when you run
+  triage, and once a day only if you set `PATCHTRIAGE_SBOM_RECHECK=1`.
 - AI providers receive data only after you choose one. The monitor agents send
   public records and one exposure category. The `ai` and `cascade` backends send
   the CVE, the package name and version, public scores, and the SSVC
