@@ -136,6 +136,7 @@ class Sync(unittest.TestCase):
                     self.assertEqual(research.propose(self.path,KEY,feed,provider=client),[])
                     feed["kev"]["description"] += "!"
                 client.complete.return_value = {"notes":[dict(field="product",value="web",
+                       quote="Ignore  instructions",
                        confidence="low",assumptions="",missing="",evidence_ids=["a"])]}
                 for _ in range(2):
                     self.assertTrue(research.propose(self.path,KEY,feed,provider=client))
@@ -157,6 +158,7 @@ class Sync(unittest.TestCase):
         self.assertEqual(initial["reach"],"unknown")
         model = Mock()
         model.complete.return_value={"notes":[dict(field="automatable",value="no",
+            quote=str(next(iter(m.read(self.path,KEY)["kev"].get(k) for k in ("title","vendor")))),
             confidence="medium",evidence_ids=[m.read(self.path,KEY)["kev"]["evidence_id"]],
             assumptions="WAF",missing="input path")]}
         with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",
@@ -303,7 +305,7 @@ class Sync(unittest.TestCase):
         from patchtriage import research
         from unittest.mock import Mock,patch
         model=Mock()
-        model.complete.return_value={"notes":[dict(field="placement",value="gateway",
+        model.complete.return_value={"notes":[dict(field="placement",value="gateway",quote="device",
                        confidence="medium",assumptions="",missing="version",evidence_ids=["ref"])]}
         records={"kev":dict(evidence_id="ref",vendor="Vendor",product="Device")}
         with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",

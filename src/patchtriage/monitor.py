@@ -115,9 +115,14 @@ def nvd_record(v):
     refs = [r["url"] for r in v.get("references", []) if "Exploit" in r.get("tags", [])]
     scores = [m["cvssData"]["baseScore"] for k in ("cvssMetricV40", "cvssMetricV31",
               "cvssMetricV30", "cvssMetricV2") for m in v.get("metrics", {}).get(k, [])]
+    vectors = [m["cvssData"].get("vectorString", "") for k in ("cvssMetricV40", "cvssMetricV31",
+               "cvssMetricV30", "cvssMetricV2") for m in v.get("metrics", {}).get(k, [])]
+    cwes = {d["value"] for w in v.get("weaknesses", []) for d in w.get("description", [])
+            if d.get("value", "").startswith("CWE-")}
     return dict(description=next((d["value"] for d in v.get("descriptions", [])
                                   if d["lang"] == "en"), ""), published=v["published"],
                 status=v.get("vulnStatus"), cvss=next(iter(scores), None),
+                vector=next(iter(vectors), ""), cwes=sorted(cwes),
                 poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
 
 

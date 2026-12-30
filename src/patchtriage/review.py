@@ -2,6 +2,8 @@
 import json
 from datetime import datetime
 
+from . import policy
+from .models import Finding
 from .monitor import UTC, db, dump
 from .watch import refresh
 
@@ -67,7 +69,8 @@ def project(path, rows, detail=False):
             code_path=note.get("code_path","unknown") if current else "unknown",
             evidence=note.get("evidence","") if current else "",
             review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
-            missing=a["needs_confirmation"],refs=row["evidence"]))
+            missing=a["needs_confirmation"],refs=row["evidence"],
+            policy=policy.evaluate(Finding.model_validate(row["inputs"]),a) if latest else None))
         if detail:
             result[-1]["points"] = [
                 dict(key=key, label=a[key]["label"], source=a[key]["source"],

@@ -139,6 +139,64 @@ def _anthropic_client():
         ) from exc
 
 
+# Limits that strict tool schemas do not support. Providers answer them with
+# HTTP 400, so every caller validates length and size again after the call.
+_UNSUPPORTED = {"minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems",
+                "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+                "title", "default"}
+
+
+def strict_schema(node):
+    """The JSON Schema subset that strict tool calling accepts."""
+    if isinstance(node, list):
+        return [strict_schema(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key in ("properties", "$defs"):  # names chosen by us, not keywords
+            out[key] = {name: strict_schema(item) for name, item in value.items()}
+        elif key not in _UNSUPPORTED:
+            out[key] = strict_schema(value)
+    if out.get("type") == "object":
+        out["additionalProperties"] = False
+    return out
+
+
+def anthropic_request(model: str, system_prompt: str, payload: str, tool: dict) -> dict:
+    """One Messages API request. Shared by single calls and batches.
+
+    Current models reject a forced ``tool_choice``, so the prompt names the
+    tool and the strict schema guarantees its shape. Thinking counts toward
+    ``max_tokens``; a small limit would cut the tool call short.
+    """
+    return {
+        "model": model,
+        "max_tokens": 16000,
+        "system": [{
+            "type": "text",
+            "text": system_prompt + f"\nAlways answer by calling the `{tool['name']}` tool exactly once.",
+            "cache_control": {"type": "ephemeral"},
+        }],
+        "messages": [{"role": "user", "content": payload}],
+        "tools": [{**tool, "strict": True, "input_schema": strict_schema(tool["input_schema"])}],
+        "tool_choice": {"type": "auto"},
+    }
+
+
+def anthropic_tool_input(message, name: str) -> dict:
+    """The tool call of a finished message. A cut-off or refused one is discarded."""
+    stop = getattr(message, "stop_reason", None)
+    if stop in ("refusal", "max_tokens", "model_context_window_exceeded", "schema_enforcement_failed"):
+        raise RuntimeError(f"Anthropic stopped without a usable answer: {stop}")
+    for block in message.content:
+        if block.type == "tool_use" and block.name == name:
+            if not isinstance(block.input, dict):
+                raise RuntimeError("AI provider returned a non-object recommendation")
+            return dict(block.input)
+    raise RuntimeError(f"Anthropic returned no {name} tool call")
+
+
 class AnthropicProvider:
     """Anthropic Messages API adapter."""
 
@@ -151,25 +209,12 @@ class AnthropicProvider:
                  tool: dict) -> dict:
         self.usage = None
         response = self.client.messages.create(
-            model=model,
-            max_tokens=1024,
-            system=[{
-                "type": "text",
-                "text": system_prompt,
-                "cache_control": {"type": "ephemeral"},
-            }],
-            messages=[{"role": "user", "content": payload}],
-            tools=[tool],
-            tool_choice={"type": "tool", "name": tool["name"]},
-        )
+            **anthropic_request(model, system_prompt, payload, tool))
         usage = getattr(response, "usage", None)
         if usage is not None:
             self.usage = (usage.input_tokens + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
                           + (getattr(usage, "cache_read_input_tokens", 0) or 0), usage.output_tokens)
-        for block in response.content:
-            if block.type == "tool_use" and block.name == tool["name"]:
-                return dict(block.input)
-        raise RuntimeError("Anthropic returned no triage tool-use block")
+        return anthropic_tool_input(response, tool["name"])
 
 
 class OpenAICompatibleProvider:
@@ -209,7 +254,7 @@ class OpenAICompatibleProvider:
         function = {
             "name": tool["name"],
             "description": tool.get("description", ""),
-            "parameters": tool["input_schema"],
+            "parameters": strict_schema(tool["input_schema"]),
             "strict": bool(tool.get("strict", True)),
         }
         body = {
