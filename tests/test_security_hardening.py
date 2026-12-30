@@ -8,6 +8,7 @@ import os
 import socket
 import stat
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 import httpx
@@ -111,6 +112,29 @@ def test_stalled_body_times_out(base, monkeypatch):
                      b"Content-Type: application/json\r\n"
                      b"Content-Length: 100\r\n\r\n{")
         assert b" 408 " in sock.recv(4096).split(b"\r\n")[0] + b" "
+
+
+@pytest.mark.parametrize("head", [
+    b"GET / HTTP/1.1\r\nX-Slow: ",
+    b"POST /api/targets HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+    b"Content-Length: 1000\r\n\r\n"])
+def test_trickled_request_cannot_hold_a_connection(base, monkeypatch, head):
+    """One byte at a time never trips the idle timeout; the total limit must."""
+    monkeypatch.setattr(srv, "REQUEST_DEADLINE_SECONDS", 1, raising=False)
+    started = time.monotonic()
+    with socket.create_connection(("127.0.0.1", base), timeout=10) as sock:
+        sock.sendall(head)
+        sock.settimeout(.1)
+        while time.monotonic() - started < 6:
+            try:
+                sock.sendall(b"a")
+                sock.recv(4096)
+                return  # answered with 408, or closed
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+    pytest.fail("the connection stayed open")
 
 
 def test_connection_limit_releases_slots(monkeypatch):

@@ -210,3 +210,17 @@ test('a lost submission with no recoverable job offers retry without resubmittin
   await r.run(`reconnectTarget('target0')`);
   assert.equal(calls,1);assert.equal(r.run(`STATUS.get('target0').state`),'interrupted');
 });
+
+test('the findings list draws a bounded number of rows and says so', () => {
+  const {run} = runtime();
+  const html = run(`overviewBlock({target_id:'big',total:1000,overview:Array.from({length:1000},(_,i)=>({
+    vuln_id:'CVE-2025-'+(10000+i),decision:i<990?'scheduled':'defer',decision_label:'x',package:'p'}))})`);
+  assert.equal(html.match(/<tr><td>/g).length, 250);
+  assert.match(html, /first 250 of 1000/);
+  // A filter searches every row, so the rows after the limit stay reachable.
+  const filtered = run(`VIEWS.set('big',{filter:{decision:'defer'}});
+    overviewBlock({target_id:'big',total:1000,overview:Array.from({length:1000},(_,i)=>({
+    vuln_id:'CVE-2025-'+(10000+i),decision:i<990?'scheduled':'defer',decision_label:'x',package:'p'}))})`);
+  assert.equal(filtered.match(/<tr><td>/g).length, 10);
+  assert.match(filtered, /CVE-2025-10999/);
+});

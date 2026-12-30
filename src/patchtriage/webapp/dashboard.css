@@ -42,8 +42,8 @@ body :is(button,select,input,textarea){font-family:var(--family);letter-spacing:
 .topbar nav button.active{background:var(--purple-tint);color:var(--purple);font-weight:450}
 .topbar nav button.active:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;border-radius:3px 0 0 3px;background:var(--purple)}
 .urgent{margin-left:auto;min-width:25px;padding:0 6px;border-radius:6px;background:var(--red);color:#fff;font-size:15px;line-height:25px;text-align:center}
-.topbar footer{margin-top:auto;padding:20px 0 0 16px;display:grid;gap:9px}
-.topbar footer small{font-size:var(--size-small);color:var(--secondary)}
+.topbar .app-status{margin-top:auto;padding:20px 0 0 16px;display:grid;gap:9px}
+.topbar .app-status small{font-size:var(--size-small);color:var(--secondary)}
 #health{display:flex;align-items:center;gap:12px;font-size:16px}
 #health:before{content:"";width:13px;height:13px;border-radius:50%;background:var(--grey)}
 #health.online:before{background:var(--green)}
@@ -455,8 +455,8 @@ body dialog :is(.fieldlabel,.fieldq,.fieldhelp,.hint,p){font-family:var(--family
  .topbar{position:sticky;top:0;width:auto;height:auto;flex-flow:row wrap;padding:10px 12px 8px;border:0;border-bottom:1px solid var(--stroke)}
  .topbar .brand{margin:0}
  .topbar .brandmark{width:30px;height:30px}
- .topbar footer{margin:0 0 0 auto;padding:0}
- .topbar footer small{display:none}
+ .topbar .app-status{margin:0 0 0 auto;padding:0}
+ .topbar .app-status small{display:none}
  #health{font-size:14px;gap:8px}
  .topbar nav{order:3;display:flex;gap:4px;width:100%;margin-top:8px;overflow-x:auto}
  .topbar nav button{min-height:40px;padding:0 12px;gap:8px;font-size:15px}

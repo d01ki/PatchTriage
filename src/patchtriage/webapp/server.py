@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 from functools import lru_cache
 import os
@@ -118,6 +119,9 @@ except PackageNotFoundError:
 
 MAX_CONNECTIONS = 128
 REQUEST_SOCKET_TIMEOUT_SECONDS = 30
+# The socket timeout only limits silence. This limits receiving a request.
+REQUEST_DEADLINE_SECONDS = _env_seconds(
+    "PATCHTRIAGE_REQUEST_DEADLINE_SECONDS", 120.0)
 MAX_PUBLIC_WORKSPACES = 1000
 WORKSPACE_CLEANUP_INTERVAL_SECONDS = 60.0
 _last_workspace_cleanup = float("-inf")
@@ -158,6 +162,27 @@ def _allowed_hosts() -> set[str] | None:
     if configured:
         return configured | loopback
     return None if _is_public_mode() else loopback
+
+
+class _DeadlineReader(io.RawIOBase):
+    """Request bytes, until a fixed time after the connection opened."""
+
+    def __init__(self, connection, idle):
+        self._connection, self._idle = connection, idle
+        self._end = time.monotonic() + REQUEST_DEADLINE_SECONDS
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        left = self._end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("request deadline exceeded")
+        self._connection.settimeout(min(self._idle, left))
+        try:
+            return self._connection.recv_into(buffer)
+        finally:
+            self._connection.settimeout(self._idle)
 
 
 class _BoundedHTTPServer(ThreadingHTTPServer):
@@ -606,6 +631,11 @@ def _public_target(target: dict | None) -> dict | None:
 class Handler(BaseHTTPRequestHandler):
     timeout = REQUEST_SOCKET_TIMEOUT_SECONDS
     server_version = "PatchTriage"
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(_DeadlineReader(self.connection, self.timeout))
 
     # ------------------------------------------------------------ helpers
     def _workspace(self) -> str:

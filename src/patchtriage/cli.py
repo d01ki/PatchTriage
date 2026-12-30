@@ -81,6 +81,9 @@ def _load_config(
                 stream.reconfigure(errors="replace")
             except (OSError, ValueError):
                 pass
+    issue = cfgmod.problem()
+    if issue:
+        typer.echo(f"Warning: {issue}. Fix the file or run `patchtriage setup`.", err=True)
     cfgmod.apply_to_env()
 
 
@@ -717,7 +720,9 @@ def setup():
     """Interactive first-run wizard: enter API keys step by step, get them
     validated live, and save defaults to ~/.config/patchtriage/config.json.
     """
-    cfg = cfgmod.load()
+    # Drop values the start warning reports as unusable; the prompts need text.
+    cfg = {key: value for key, value in cfgmod.load().items()
+           if key not in cfgmod.ENV_KEYS or isinstance(value, str)}
     console.print("\n[bold]PatchTriage setup[/bold] - press Enter to skip or "
                   "keep the current value.\n")
     # Hidden input requires a real terminal; piped/CI stdin would hang on

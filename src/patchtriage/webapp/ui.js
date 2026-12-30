@@ -130,7 +130,7 @@ function syncStatus(parent,data){
 }
 function table(parent,columns,rows,draw,open){
  const t=el(el(parent,'div',null,'table-wrap'),'table'),hr=el(el(t,'thead'),'tr')
- for(const c of columns)el(hr,'th',c)
+ for(const c of columns)c?el(hr,'th',c):el(el(hr,'th'),'span','Actions','sr')
  if(open)el(el(hr,'th'),'span','Open','sr')
  const body=el(t,'tbody')
  for(const row of rows){

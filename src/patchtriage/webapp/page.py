@@ -826,9 +826,9 @@ _TEMPLATE = r"""<!doctype html>
 
 
 
-<section class="workspace" id="workspace" hidden>
+<main class="workspace" id="workspace" hidden>
   <div class="workspaceinner">
-    <aside class="sidebar">
+    <section class="sidebar" aria-label="Targets">
       <div class="sectiontitle"><h2>Targets</h2><button class="btn primary small" id="new-target">+ Add target</button></div>
       <p class="sidebarhint">Select a system to review its decisions.</p>
       <div class="privacy" id="privacy-note" hidden><b>Public service:</b> Do not upload confidential scanner output or private repository data. Anonymous evidence is retained temporarily.</div>
@@ -842,9 +842,9 @@ _TEMPLATE = r"""<!doctype html>
   <div class="kpi" title="Share of Exploitation and Automatable values taken from a published or analyst-confirmed source instead of a conservative assumption."><div class="value" id="k-authoritative">—</div><div class="label">Inputs from authority</div></div>
 </section>
       <div class="sidebarfoot"><button class="btn small" id="fleet-open">Import organization…</button><div class="hint">Scanner JSON · SBOM · Repository</div></div>
-    </aside>
+    </section>
 
-    <main class="decisionpane" aria-label="Patch decisions">
+    <section class="decisionpane" aria-label="Patch decisions">
       <div class="sectiontitle"><div><h2 id="workspace-title" tabindex="-1">Patch decisions</h2><span id="workspace-step">1. Add a target → 2. Add evidence → 3. Run triage</span></div><div class="decisionactions">
         <div class="enginecontrol" aria-label="Decision engine"><small class="enginelabel">Decision engine</small><strong class="enginevalue" id="backend-static">SSVC deterministic</strong><select id="backend" aria-label="Decision engine" hidden></select></div>
         <button class="btn small run-control" id="runall">Run all</button>
@@ -852,9 +852,9 @@ _TEMPLATE = r"""<!doctype html>
       <div class="outcomesummary lightpanel" id="outcomesummary" aria-label="SSVC outcome breakdown"></div>
       <details id="fleetbar" class="lightpanel" hidden></details>
       <div class="results" id="results" aria-live="polite"></div>
-    </main>
+    </section>
   </div>
-</section>
+</main>
 <dialog id="contextdialog" aria-labelledby="form-title">
       <section class="add" id="targetform" aria-labelledby="form-title">
         <div class="addhead"><h3 id="form-title">Add a target</h3><button class="dialogclose" id="context-close" type="button" aria-label="Close target form">&times;</button></div>
@@ -1282,13 +1282,16 @@ function flowSvg(rows,filter){
   }));
   return `<svg class="flowchart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Decision flow of ${rows.length} findings through the SSVC Deployer tree">${svg}</svg>`;
 }
+// The chart and the filters use every row; only the list is limited, because
+// thousands of rows make every screen slow.
+const OVERVIEW_LIST_ROWS=250;
 function overviewBlock(summary){
   const rows=overviewRows(summary);
   if(!rows.length)return `<div class="emptyresult"><b>${summary.result_state==="coverage_incomplete"?"Coverage incomplete":summary.total?"No decision path available":"No findings reported"}</b><span>${esc(summary.result_message||"Review coverage and evidence in the full report.")}</span></div>`;
   const filter=VIEWS.get(summary.target_id)?.filter||{},active=Object.keys(filter).length>0,shown=rows.filter(r=>matchesFilter(r,filter));
   const filterText=Object.entries(filter).map(([k,v])=>`${FLOW_LEVELS.find(l=>l[0]===k)[1]}: ${FLOW_LABEL[k][v]}`).join(", ");
   const cell=(row,key)=>`${esc(FLOW_LABEL[key][row[key]]||row[key]||"—")}${(row.assumed||[]).includes(key)?' <span class="assumedmark" title="Conservative default; needs confirmation">?</span>':""}`;
-  const body=shown.map(row=>`<tr><td><span class="outcomepill ${esc(String(row.decision).replaceAll("_","-"))}"><i style="background:${OUTCOME_COLOR[row.decision]||"var(--c-defer)"}" aria-hidden="true"></i>${esc(row.decision_label)}</span></td>
+  const body=shown.slice(0,OVERVIEW_LIST_ROWS).map(row=>`<tr><td><span class="outcomepill ${esc(String(row.decision).replaceAll("_","-"))}"><i style="background:${OUTCOME_COLOR[row.decision]||"var(--c-defer)"}" aria-hidden="true"></i>${esc(row.decision_label)}</span></td>
     <td>${row.path!=null?`<button class="textbutton openpath" data-path="${esc(row.path)}" title="Open this finding's decision path">${esc(row.vuln_id)}</button>`:`<span class="cve">${esc(row.vuln_id)}</span>`}${row.kev?' <span class="tag hot">KEV</span>':""}</td>
     <td>${esc(row.package)} <span class="hint">${esc(row.version||"")}</span></td><td class="hint">${esc(row.asset||"")}</td>
     <td>${cell(row,"exploitation")}</td><td>${cell(row,"system_exposure")}</td><td>${cell(row,"automatable")}</td><td>${cell(row,"human_impact")}</td></tr>`).join("");
@@ -1299,6 +1302,7 @@ function overviewBlock(summary){
     <div class="treecanvas flowcanvas">${flowSvg(rows,filter)}</div>
     <div class="overviewbar" aria-live="polite"><span>${active?`Showing ${shown.length} of ${rows.length} · ${esc(filterText)}`:`All ${rows.length} findings, most urgent first`}</span>${active?'<button class="btn small clearflow">Clear filter</button>':""}</div>
     ${summary.overview_truncated?`<p class="hint">Showing the highest-priority ${rows.length} of ${summary.total} findings; the full report lists every finding.</p>`:""}
+    ${shown.length>OVERVIEW_LIST_ROWS?`<p class="hint">Listing the first ${OVERVIEW_LIST_ROWS} of ${shown.length}. Select a box or ribbon to narrow the list, or open the full report.</p>`:""}
     <div class="queuewrap"><table class="queuetable overviewtable"><thead><tr><th>SSVC outcome</th><th>Finding</th><th>Package</th><th>Asset</th><th>Exploitation</th><th>Exposure</th><th>Automatable</th><th>Human Impact</th></tr></thead><tbody>${body}</tbody></table></div>
     <ul class="treelegend" aria-label="Legend"><li><i class="swatch assumed" aria-hidden="true">?</i>Assumed input, needs confirmation</li><li>Select a CVE to open its decision path</li></ul>
   </section>`;

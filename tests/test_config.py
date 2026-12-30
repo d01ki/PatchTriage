@@ -70,6 +70,53 @@ def test_load_survives_corrupt_file(tmp_path, monkeypatch):
     assert cfg.load() == {}
 
 
+def test_damaged_file_is_reported_and_kept(tmp_path, monkeypatch):
+    """A typo must not silently drop the saved keys, or destroy them on save."""
+    from typer.testing import CliRunner
+
+    from patchtriage.cli import app
+    monkeypatch.setenv("PATCHTRIAGE_CONFIG_DIR", str(tmp_path))
+    damaged = '{"NVD_API_KEY": "secret-value"'
+    cfg.config_path().write_text(damaged, encoding="utf-8")
+    result = CliRunner().invoke(app, ["demo", "--output", str(tmp_path / "r.json"),
+                                      "--html", str(tmp_path / "r.html")])
+    assert result.exit_code == 0
+    assert "config.json" in result.output and "setup" in result.output
+    assert "secret-value" not in result.output
+    cfg.save({"PATCHTRIAGE_AI_PROVIDER": "openai"})
+    assert cfg.load() == {"PATCHTRIAGE_AI_PROVIDER": "openai"}
+    assert (tmp_path / "config.json.damaged").read_text(encoding="utf-8") == damaged
+
+
+def test_load_accepts_the_byte_order_mark_windows_editors_add(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHTRIAGE_CONFIG_DIR", str(tmp_path))
+    cfg.config_path().write_text('{"NVD_API_KEY": "abc"}', encoding="utf-8-sig")
+    assert cfg.load() == {"NVD_API_KEY": "abc"}
+
+
+def test_wrong_value_type_is_named(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATCHTRIAGE_CONFIG_DIR", str(tmp_path))
+    cfg.config_path().write_text('{"NVD_API_KEY": 123, "default_backend": "rules"}', encoding="utf-8")
+    assert "NVD_API_KEY" in cfg.problem() and "123" not in cfg.problem()
+    cfg.config_path().write_text("[]", encoding="utf-8")
+    assert cfg.problem() and cfg.load() == {}
+    cfg.config_path().unlink()
+    assert cfg.problem() == ""
+
+
+def test_setup_repairs_a_wrong_value_type(tmp_path, monkeypatch):
+    """The warning recommends setup, so setup must cope with what it reports."""
+    from typer.testing import CliRunner
+
+    from patchtriage.cli import app
+    monkeypatch.setenv("PATCHTRIAGE_CONFIG_DIR", str(tmp_path))
+    cfg.config_path().write_text('{"NVD_API_KEY": 123, "GITHUB_TOKEN": "kept-token"}', encoding="utf-8")
+    result = CliRunner().invoke(app, ["setup"], input="rules\n\n\n")
+    assert result.exit_code == 0, result.output
+    assert cfg.problem() == ""
+    assert cfg.load() == {"GITHUB_TOKEN": "kept-token", "default_backend": "rules"}
+
+
 def test_mask_hides_middle():
     assert cfg.mask("sk-ant-api03-abcdefgh1234") == "sk-ant-...1234"
     assert cfg.mask("short") == "*****"
