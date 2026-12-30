@@ -180,6 +180,12 @@ empty result is never proof of safety.
 | Scheduled | Normal maintenance | 30 days |
 | Defer | Monitor and reassess | 90 days |
 
+Findings with the same outcome are ordered by fixed
+[triage criteria](docs/GUIDE.md#triage-criteria-what-to-look-at-first): an
+unauthenticated RCE or authentication bypass on an internet-facing system is
+**Act first**; a local, client-side or denial-of-service issue without a public
+exploit is **Watch**.
+
 Day targets are PatchTriage workflow defaults, not CERT/CC values. CISA
 BOD 26-04 is evaluated separately next to SSVC and is decision support, not a
 compliance attestation.
@@ -191,6 +197,7 @@ compliance attestation.
   AI backends, deployment, limits, development
 - [Repository import and coverage model](docs/REPOSITORY_IMPORT.md)
 - [Reviewer validation protocol](docs/VALIDATION.md)
+- [Security of PatchTriage itself](docs/SECURITY.md)
 
 ### macOS and Linux
 

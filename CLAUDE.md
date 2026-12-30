@@ -2,6 +2,6 @@
 
 @AGENTS.md
 
-継続トリアージの実装・検証・引き継ぎには /continuous-triage を使用する。
-共通仕様は docs/continuous-triage/README.md、共通手順は .agents/skills/continuous-triage/SKILL.md に集約する。
-Codex への引き継ぎは同じ設計書の末尾に記録する。別の進捗表は作らない。
+- 継続トリアージの実装・検証・引き継ぎは /continuous-triage。
+- 人のレビューを増やさない。push の前に /code-review で差分を確認し、確かな指摘は直してから渡す。server.py、ingest/、AI への送信内容を変えたら /security-review も行う。
+- 引き継ぎは docs/continuous-triage/README.md の末尾に記録する。別の進捗表は作らない。

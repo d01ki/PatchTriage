@@ -8,8 +8,8 @@
 #
 # Put your scans / SBOMs anywhere under this directory; they appear at /work
 # inside the container. Reports written to /out land in ./out on the host.
-# The AI settings, NVD key, and GitHub token are read from your shell
-# environment (all optional).
+# The AI settings, NVD key, and GitHub token are read from .env (copy
+# .env.example) or your shell environment. All are optional.
 #
 # The CLI services start as root only to run docker-entrypoint.sh, which
 # switches to the owner of ./out (or ./) and drops root, so reports in ./out
@@ -32,7 +32,7 @@ services:
   # Web GUI console: register targets, import scans/SBOMs, browse reports.
   #   docker compose up gui   ->   open http://localhost:8765
   # Each browser gets an isolated anonymous workspace. Targets, uploaded
-  # evidence, and reports live in the named 'config' volume for six hours.
+  # evidence, and reports live in the named 'config' volume (30 days locally).
   gui:
     build: .
     security_opt:

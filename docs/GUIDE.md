@@ -282,6 +282,36 @@ current results, recent job failures, active jobs, and this tab's queued work.
 Queued work is tied to the target's input revision, so changing the evidence
 does not silently run a previously queued assessment against new inputs.
 
+### Triage criteria: what to look at first
+
+SSVC decides the priority. Many findings share a decision, so one fixed set of
+criteria (`src/patchtriage/policy.py`, shown under **Settings**) orders them.
+The rules, the console and every AI prompt use the same text.
+
+| Vulnerability class (from CVSS and CWE) | Internet-facing or unconfirmed | Internal, e.g. backend database | Local or client only |
+|---|---|---|---|
+| Unauthenticated RCE, authentication bypass, unauthenticated data access | **Act first** | Standard | Watch |
+| Denial of service, local, user interaction, adjacent, account required, limited impact | Watch | Watch | Watch |
+| Not classified | Standard | Standard | Watch |
+
+- Active exploitation (KEV or CISA Vulnrichment) is always **Act first**.
+- A public exploit is never **Watch**.
+- Denial of service is not **Watch** when you confirmed that an outage stops an
+  essential function (Mission Impact MEF Failure or Mission Failure).
+- An unconfirmed exposure counts as internet-facing. Only confirmed context
+  lowers attention.
+
+The criteria do not change an SSVC outcome. To lower the outcome itself, confirm
+its inputs: set System Exposure in **Assets**, and answer **Automatable** on the
+vulnerability page. The form shows the decision each answer leads to, and
+suggests an answer when the published metrics support one. For example, a
+local-only vulnerability is not automatable.
+
+SSVC is as accurate as its inputs. Until you confirm them, exposure and
+Automatable assume the worst case, which ranks many findings too high. Mission
+and safety impact assume a moderate case (Human Impact Low), which can rank a
+**critical system too low**. Set all three once per asset to remove both errors.
+
 ### Where GUI data is stored
 
 The scan/SBOM upload and generated HTML report are processed on the machine
@@ -549,6 +579,11 @@ from the cache.
 
 ## Optional AI explanations
 
+AI does not decide. A model can answer the same question differently, can be
+steered by text inside an advisory, and leaves no rule to audit. PatchTriage uses
+it for what rules cannot do: read prose, propose a value with a quote as
+evidence, and explain a result.
+
 The `ai` backend is provider-neutral. Choose exactly where finding evidence is
 sent; PatchTriage never switches providers implicitly when more than one is
 configured. The Docker image already includes the AI client libraries; set the
@@ -742,11 +777,11 @@ Start with `docker compose up -d --build gui` on the loopback interface. Use the
 |PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
 |PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
 
-Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. A request that fails is tried at most twice per day. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 
-Offline checks: `python -m pytest tests -q -m "not network"`, `node --test tests/webapp_state.test.cjs tests/dashboard.test.cjs`, `docker compose config --quiet`.
+Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. Also run `docker compose config --quiet`.
 
 
 For the browser smoke test, install Playwright in the test environment and run

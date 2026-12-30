@@ -52,7 +52,7 @@ CRITERIA = (
     ("watch", "Any issue without a public exploit on a system confirmed as local "
               "(System Exposure: Small)."),
     ("normal", "Everything else, including the severe classes on an internal system such as a "
-               "backend database, any public exploit, and every unclassified vulnerability."),
+               "backend database, any public exploit, and unclassified vulnerabilities."),
     ("normal", "Denial of service is never on watch when an outage was confirmed to stop an "
                "essential function (Mission Impact: MEF Failure or Mission Failure)."),
 )
