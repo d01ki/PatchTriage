@@ -734,6 +734,13 @@ reported and disabled rather than implemented as a separate interface.
   generated.
 - Remediation creates an isolated review workspace and patch artifact. It does
   not push, merge, deploy, or modify the source checkout.
+- The result page lists at most 250 findings at a time. The chart and its
+  filters cover every finding loaded, and the full report lists them all.
+- A request must reach the server within 120 seconds. Set
+  `PATCHTRIAGE_REQUEST_DEADLINE_SECONDS` higher for large uploads over a slow
+  connection.
+- A damaged settings file is not used. PatchTriage names the file at start;
+  `patchtriage setup` writes a new one and keeps the old as `config.json.damaged`.
 - It is not a replacement for a vulnerability scanner.
 - No tool can correctly scan every repository URL or ecosystem. Unsupported,
   inaccessible, or insufficiently described inputs fail explicitly or

@@ -28,7 +28,10 @@ their hashes. Reports run no script at all.
   categories. Asset, host and repository names, owners, notes, context
   sources, references and file paths are never sent.
 - Keys come from `.env`, the environment or the setup wizard (file mode 0600).
-  The browser never shows them.
+  The browser never shows them. On Windows the file is protected by the
+  permissions of your user folder, so keep `PATCHTRIAGE_CONFIG_DIR` inside it.
+- A damaged settings file is reported at start, without its values. Saving new
+  settings keeps the damaged one as `config.json.damaged`, which may hold keys.
 
 ## Limits you should know
 
@@ -46,7 +49,8 @@ their hashes. Reports run no script at all.
 ## Assessment record
 
 2026-12-30, source review and dynamic tests of the local console. Fixed, each
-with a regression test in `tests/test_tool_security.py` or `tests/test_policy.py`:
+with a regression test in `tests/test_tool_security.py`,
+`tests/test_security_hardening.py` or `tests/test_policy.py`:
 
 | Finding | Severity | Fix |
 |---|---|---|
@@ -56,6 +60,7 @@ with a regression test in `tests/test_tool_security.py` or `tests/test_policy.py
 | Scan data could inject markup and escape sequences into the terminal, or stop the CLI output | Medium | Escaped |
 | `script-src 'unsafe-inline'` would have let any missed escaping run script | Low | Script hashes, none in reports |
 | Git could start a program named in the configuration of the repository being patched | Low | Overridden on every Git call |
+| A client that sent one byte at a time held one of the 128 connections without limit | Low | A request must arrive within 120 seconds (`PATCHTRIAGE_REQUEST_DEADLINE_SECONDS`) |
 | `.env` was neither ignored by Git nor kept out of the image build | Low | `.gitignore`, `.dockerignore` |
 
 Static checks: Bandit reports one medium item, a query in `watch.py` whose

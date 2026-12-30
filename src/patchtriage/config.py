@@ -54,27 +54,49 @@ def config_path() -> Path:
     return config_dir() / "config.json"
 
 
-def load() -> dict:
+def _read() -> tuple[dict, str]:
+    """The saved settings, and why the file is unusable when it is."""
     p = config_path()
-    if p.exists():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            return {}
-        return data if isinstance(data, dict) else {}
-    return {}
+    if not p.exists():
+        return {}, ""
+    try:
+        # utf-8-sig: Windows editors may add a byte order mark.
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        return {}, f"cannot be read ({type(exc).__name__})"
+    except (ValueError, RecursionError):
+        return {}, "is not valid JSON"
+    if not isinstance(data, dict):
+        return {}, "is not a JSON object"
+    return data, ""
+
+
+def load() -> dict:
+    return _read()[0]
+
+
+def problem() -> str:
+    """What is wrong with the saved settings, or "". Never includes a value."""
+    data, reason = _read()
+    if reason:
+        return f"{config_path()} {reason}, so the saved settings are not used"
+    wrong = [key for key in ENV_KEYS if data.get(key) is not None and not isinstance(data[key], str)]
+    return f"{config_path()}: {', '.join(wrong)} must be text and is not used" if wrong else ""
 
 
 def save(cfg: dict) -> Path:
     d = config_dir()
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     p = config_path()
+    damaged = bool(_read()[1])
     # mkstemp creates the file 0600, so keys are never briefly world-readable,
     # and the rename means a crash cannot leave a half-written config.
     descriptor, temporary = tempfile.mkstemp(dir=d, prefix=".config-")
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(cfg, handle, indent=2)
+        if damaged:  # it may still hold keys worth recovering by hand
+            os.replace(p, p.with_name(p.name + ".damaged"))
         os.replace(temporary, p)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

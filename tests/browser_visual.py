@@ -49,6 +49,8 @@ def layout(page, url, shot):
     for name, path in PAGES.items():
         ready(page, url + path)
         shot(page, name)
+        assert page.locator("main:visible").count() == 1, f"{name} needs one main landmark"
+        assert page.locator("main:visible h1").count() == 1, f"{name} needs its heading inside it"
         if name == "triage":
             assert page.locator(".outcome-chip").evaluate_all(
                 "els => els.every(e => e.firstChild.getBoundingClientRect().right"

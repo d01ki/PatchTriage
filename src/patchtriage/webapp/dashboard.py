@@ -24,10 +24,10 @@ def _read(name):
 
 
 _STYLE = "<style>" + _read("dashboard.css") + "</style>"
-_FOOT = f"""<footer>
+_FOOT = f"""<div class="app-status">
 <div id="health">Checking collectors</div>
 <small>v{_VERSION} · Local workspace</small>
-</footer>"""
+</div>"""
 _VIEWS = ('<section id="monitor" lang="en" hidden><div id="monitor-status" role="status"></div>'
           "<main></main></section>\n<script>\n(()=>{\n"
           + "\n".join(_read(name) for name in _SCRIPTS) + "\n})()\n</script>")
