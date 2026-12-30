@@ -119,6 +119,7 @@ def prepare(path):
           provider TEXT, version TEXT, at TEXT, status TEXT, answer TEXT)""")
 
 
+        c.execute("CREATE TABLE IF NOT EXISTS agent_settings(key TEXT PRIMARY KEY, value TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS costs(run_id INTEGER PRIMARY KEY, cost_usd TEXT)")
         c.execute("""CREATE TABLE IF NOT EXISTS knowledge(
           vendor TEXT, product TEXT, scope TEXT, cve TEXT, evidence TEXT, placement TEXT,
@@ -167,6 +168,41 @@ def interrupted(path):
     prepare(path)
     with db(path) as c:
         c.execute("UPDATE research SET status='Interrupted' WHERE status='running'")
+
+
+def running(path):
+    """Open requests, so a page can show which agent works on what."""
+    prepare(path)
+    with db(path) as c:
+        return [dict(cve=r["cve"],step=r["role"],at=r["at"]) for r in c.execute(
+            "SELECT cve,role,at FROM research WHERE status='running' AND at>=? ORDER BY id",
+            ((datetime.now(UTC)-STALLED).isoformat(),))]
+
+
+def version(path):
+    """Changes whenever a request starts or ends."""
+    prepare(path)
+    with db(path) as c:
+        return "-".join(str(v or 0) for v in c.execute(
+            "SELECT max(id),sum(status='running') FROM research").fetchone())
+
+
+def automatic(path):
+    """The user's choice in the console. PATCHTRIAGE_AUTO_AGENTS is the default."""
+    if os.getenv("PATCHTRIAGE_AGENTS") != "1":
+        return False
+    prepare(path)
+    with db(path) as c:
+        row = c.execute("SELECT value FROM agent_settings WHERE key='automatic'").fetchone()
+    return (row["value"] if row else os.getenv("PATCHTRIAGE_AUTO_AGENTS")) == "1"
+
+
+def set_automatic(path, on):
+    if type(on) is not bool:
+        raise ValueError("automatic must be true or false")
+    prepare(path)
+    with db(path) as c:
+        c.execute("INSERT OR REPLACE INTO agent_settings VALUES('automatic',?)",("1" if on else "0",))
 
 
 def paused(path):

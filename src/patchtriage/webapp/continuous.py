@@ -2,6 +2,7 @@
 import logging
 import os
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,6 +13,8 @@ ACTIVE = False
 _failures = {}         # findings whose answers were rejected, per process
 _check_now = set()   # workspaces whose user asked for an SBOM check
 _wake = threading.Event()
+_agent_wake = threading.Event()
+_reading = {}        # NVD lookups for the agents that are open now
 LOOPBACK = ("localhost","127.0.0.1","::1")
 
 
@@ -33,11 +36,31 @@ def waiting(local,rows):
                   key=lambda r: (order.index(r["decision"]),-policy.RANK[r["policy"]["focus"]],r["cve"]))
 
 
+@contextmanager
+def reading(local,key):
+    """Show the step before the first agent request while it runs."""
+    mark = object()
+    _reading[mark] = (local,dict(cve=key,step="records",at=datetime.now(monitor.UTC).isoformat()))
+    try:
+        yield
+    finally:
+        del _reading[mark]
+
+
+def live(local):
+    """What the agents do now. Cheap enough to be asked every few seconds."""
+    return dict(problem=research.readiness(),paused=research.paused(local),
+                left=max(0,research.remaining(local)),automatic=research.automatic(local),
+                running=[r for path,r in list(_reading.values()) if path==local]+research.running(local),
+                version=research.version(local))
+
+
 def public_records(path,local,key):
     """Collected records plus NVD. None when NVD failed and nothing else is known."""
     records = monitor.read(path,key)
     try:
-        return research.with_nvd(local,key,records)
+        with reading(local,key):
+            return research.with_nvd(local,key,records)
     except Exception as exc:
         log.warning("NVD lookup failed: %s",type(exc).__name__)
         return records or None
@@ -67,7 +90,8 @@ def advance(path,local,assets,failures):
         records = monitor.read(path,row["cve"])
         if not offline:
             try:
-                records = research.with_nvd(local,row["cve"],records)
+                with reading(local,row["cve"]):
+                    records = research.with_nvd(local,row["cve"],records)
             except Exception as exc:
                 log.warning("NVD lookup failed: %s",type(exc).__name__)
                 offline = True  # no further lookup in this pass
@@ -161,10 +185,14 @@ def start(host,stop):
 
     def automatic():
         # Separate from synchronization so a stalled model cannot block KEV.
-        while not stop.wait(30):
+        while not stop.is_set():
+            _agent_wake.wait(30)
+            _agent_wake.clear()
+            if stop.is_set():
+                return
             for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
                 try:
-                    if local.is_file() and not research.readiness() and not research.paused(local):
+                    if local.is_file() and research.automatic(local) and not research.readiness() and not research.paused(local):
                         assist(path,local,targets.load_targets(local.parent.parent.name),_failures)
                 except Exception as exc:
                     log.warning("Automatic review failed: %s",type(exc).__name__)
@@ -182,7 +210,7 @@ def start(host,stop):
 
     if recheck.enabled():
         threading.Thread(target=sboms,daemon=True).start()
-    if os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1" and os.getenv("PATCHTRIAGE_AGENTS")=="1":
+    if os.getenv("PATCHTRIAGE_AGENTS")=="1":  # each workspace decides whether it runs
         threading.Thread(target=automatic,daemon=True).start()
     threading.Thread(target=feeds.worker,args=(path,stop,changed),daemon=True).start()
 
@@ -203,6 +231,10 @@ def allowed(handler):
 
 def state(workspace,url):
     params = parse_qs(urlsplit(url).query)
+    if params.get("agents") == ["1"]:
+        local = private(workspace)
+        watch.setup(local)
+        return dict(agents=live(local) if os.getenv("PATCHTRIAGE_AGENTS")=="1" else None)
     page = params.get("page",["0"])[0]
     page = int(page) if page.isascii() and page.isdigit() and len(page)<6 else 0
     view = feeds.overview(feed(),query=params.get("q",[""])[0],
@@ -220,8 +252,7 @@ def state(workspace,url):
         for row in rows:
             row["suggested"] = row["latest"] and bool(row["missing"]) and not row["evidence"] and row["cve"] in ready
         queue = waiting(local,rows)
-        agents = dict(problem=research.readiness(),paused=research.paused(local),
-                      left=max(0,research.remaining(local)),waiting=len(queue),
+        agents = dict(live(local),waiting=len(queue),
                       queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
         for row in view["items"]:
             row["knowledge"] = research.product_notes(local,row["feeds"])
@@ -234,7 +265,7 @@ def state(workspace,url):
                     github=bool(os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")),
                     nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),
                     agents=os.getenv("PATCHTRIAGE_AGENTS")=="1",
-                    automatic=os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1",
+                    automatic=research.automatic(local),
                     provider=os.getenv("PATCHTRIAGE_AI_PROVIDER",""),
                     daily=str(research.budget()),
                     criteria=dict(version=policy.VERSION,
@@ -300,6 +331,11 @@ def update(workspace,body):
         return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")
+    if "automatic" in body:
+        watch.setup(local)
+        research.set_automatic(local,body["automatic"])
+        _agent_wake.set()
+        return {"ok":True}
     if body.get("next") is True:
         return advance(feed(),local,assets,_failures)
     key = body["cve"]

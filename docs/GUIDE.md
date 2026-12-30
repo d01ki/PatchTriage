@@ -782,7 +782,7 @@ Start with `docker compose up -d --build gui` on the loopback interface. Use the
 |PATCHTRIAGE_X_POST_USD and PATCHTRIAGE_X_DAILY_USD|Required for X. Enter a conservative USD price per post and daily cap as positive decimals. Each request reserves the maximum number of results before sending. Reservations persist across restarts and timeouts until midnight UTC. Check actual billing with the provider.|
 |PATCHTRIAGE_INPUT_USD_PER_MILLION and PATCHTRIAGE_OUTPUT_USD_PER_MILLION|Agent Activity estimates USD from reported token counts and these two rates at call time. Cached tokens use the same input rate. Missing prices or usage appear as unknown.|
 |PATCHTRIAGE_AGENTS=1|Opt into analyst-triggered structured suggestions. Configure PATCHTRIAGE_AI_PROVIDER, credentials and model as described above.|
-|PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
+|PATCHTRIAGE_AUTO_AGENTS=1|Start with automatic research on. The **Automatic research** switch in Agent Activity overrides it for the current browser workspace.|
 |PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
 
 ### Daily SBOM check
@@ -820,8 +820,12 @@ Two agents work in sequence, and neither decides a priority:
 3. You check the quoted evidence and confirm an input. The SSVC table decides.
 
 Start them from **Research next finding** in Agent Activity or from a
-vulnerability page. With `PATCHTRIAGE_AUTO_AGENTS=1` they work through the queue
-in the background, most urgent finding first. Agent Activity shows the queue,
+vulnerability page. Turn on **Automatic research** in Agent Activity to let them
+work through the queue in the background, most urgent finding first. The choice
+is kept for this browser workspace and takes effect at once; a finding in progress
+is completed. Agent Activity highlights the running step with its CVE and
+elapsed time, and a dot in the navigation shows on every page that an agent is
+working. The page also shows the queue,
 the requests left today and the reason whenever a request gave no result.
 Findings with a checked suggestion carry an **AI note** mark in Triage.
 
@@ -835,7 +839,7 @@ Findings with a checked suggestion carry an **AI note** mark in Triage.
 - Small local models work, but many of their notes are rejected or of little use.
   Expect about a minute per finding without a GPU.
 
-Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 

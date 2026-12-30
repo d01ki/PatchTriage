@@ -391,6 +391,49 @@ def test_a_request_cut_off_by_a_restart_is_not_shown_as_running(tmp_path, agents
     assert research.activity(path)[0]["status"] == "Interrupted"
 
 
+def test_the_console_choice_overrides_the_automatic_default(tmp_path, agents, monkeypatch):
+    path = tmp_path / "w.db"
+    monkeypatch.delenv("PATCHTRIAGE_AUTO_AGENTS", raising=False)
+    assert not research.automatic(path)
+    research.set_automatic(path, True)
+    assert research.automatic(path)
+    monkeypatch.setenv("PATCHTRIAGE_AUTO_AGENTS", "1")
+    research.set_automatic(path, False)
+    assert not research.automatic(path) and research.automatic(tmp_path / "other.db")
+    with pytest.raises(ValueError):
+        research.set_automatic(path, "true")
+    # The console cannot turn on what .env keeps off.
+    research.set_automatic(path, True)
+    monkeypatch.setenv("PATCHTRIAGE_AGENTS", "0")
+    assert not research.automatic(path)
+
+
+def test_the_running_step_is_visible(tmp_path, agents, monkeypatch):
+    from patchtriage import monitor
+    from patchtriage.webapp import continuous
+    feed, path, seen = tmp_path / "feed.db", tmp_path / "w.db", []
+    monitor.initialize(feed)
+    step = lambda: [(r["cve"], r["step"]) for r in continuous.live(path)["running"]]
+    idle = continuous.live(path)
+
+    def lookup(*_):
+        seen.append(step())
+        raise TimeoutError
+    monkeypatch.setattr(research, "with_nvd", lookup)
+    continuous.public_records(feed, path, "CVE-2026-1000")
+    assert step() == [] and continuous.live(path)["version"] == idle["version"]
+    model = answers(intelligence=dict(field="condition", value="x"), triage=dict(field="automatable", value="no"))
+    answer = model.complete.side_effect
+
+    def complete(**kwargs):
+        seen.append(step())
+        assert continuous.live(path)["version"] != idle["version"]
+        return answer(**kwargs)
+    model.complete.side_effect = complete
+    research.investigate(path, "CVE-2026-1000", RECORD, "open", model)
+    assert seen == [[("CVE-2026-1000", s)] for s in ("records", "intelligence", "triage")] and step() == []
+
+
 def test_readiness_names_what_is_missing(monkeypatch):
     for name in ("PATCHTRIAGE_AI_PROVIDER", "PATCHTRIAGE_AI_MODEL", "PATCHTRIAGE_AI_DEEP_MODEL", "ANTHROPIC_API_KEY",
                  "OPENAI_API_KEY", "PATCHTRIAGE_AI_API_KEY", "PATCHTRIAGE_AI_BASE_URL"):

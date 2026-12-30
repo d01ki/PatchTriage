@@ -26,6 +26,7 @@ for(const name of Object.keys(routes)){
  b.onclick=()=>navigate(name)
  icon(b,name.split(' ')[0]==='Agent'?'Activity':name,24)
  el(b,'span',name)
+ if(name==='Agent Activity'){const n=el(b,'span',null,'live');n.id='agents-live';n.hidden=true;n.setAttribute('role','img')}
  if(name==='Triage'){const n=el(b,'span',null,'urgent num');n.id='urgent';n.hidden=true}
 }
 $('.brand').onclick=e=>{e.preventDefault();navigate('Overview')}
@@ -46,7 +47,29 @@ const header=document.createElement('div');header.id='assets-header'
 $('#workspace').prepend(header)
 assetHeader()
 
+// The agents run in the background, so every page shows whether one is working.
+let agentState=null,asking=false
+function agentIndicator(a){
+ agentState=a
+ const n=$('#agents-live'),text=a?.running.length?agentLine(a):''
+ n.hidden=!text;n.title=text;n.setAttribute('aria-label',text)
+}
+async function watchAgents(){
+ if(!agentState||asking||document.hidden)return
+ asking=true
+ try{
+  const before=agentState,a=(await load('/api/monitor?agents=1')).agents
+  if(!a){agentIndicator(null);return}
+  agentIndicator({...before,...a})
+  const step=$('#agent-step'),open=new URLSearchParams(location.search).get('cve')
+  if(step&&current==='Vulnerability'){const r=a.running.find(r=>r.cve===open);if(r)step.textContent=stepNames[r.step]+' '+r.cve+'… '+elapsed(r.at)}
+  if(current!=='Agent Activity'||rendered!==current)return
+  if(a.version!==before.version||a.automatic!==before.automatic||a.paused!==before.paused)refresh()
+  else agentLive(agentState)
+ }catch{agentIndicator({...agentState,running:[]})}finally{asking=false}
+}
 function sidebar(data){
+ agentIndicator(data.agents||null)
  const active=Object.values(data.runs).filter(r=>r.interval_minutes),good=active.filter(r=>r.state==='ok'&&!r.stale).length
  const health=$('#health')
  health.className=!good?'offline':good===active.length?'online':'partial'
@@ -120,7 +143,9 @@ async function refresh(){
   const query=view==='Intelligence'?new URLSearchParams(filters):view==='Overview'?'series=1':''
   const data=await load('/api/monitor?'+query)
   if(generation!==id)return
+  const focus=view==='Agent Activity'&&document.activeElement?.id
   statusBox.replaceChildren();render(data)
+  if(focus&&rendered===view)document.getElementById(focus)?.focus()
  }catch(error){
   if(generation===id&&view!=='Assets')failed(error.message)
  }
@@ -134,3 +159,4 @@ setInterval(()=>{
  if((++ticks%6&&!syncing)||!['Overview','Settings'].includes(current)||document.hidden||root.matches(':focus-within'))return
  refresh()
 },10000)
+setInterval(watchAgents,3000)
