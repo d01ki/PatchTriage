@@ -11,6 +11,7 @@
 |トリアージ基準（脆弱性クラス、着目順）|policy.py。変えたら VERSION と docs/GUIDE.md の表も更新|
 |収集の間隔・差分・進捗|feeds.py、monitor.py|
 |資産との照合、再評価、分析者の確認|watch.py、review.py|
+|保存済み SBOM の定期照合（既定オフ、追加のみ）|recheck.py、webapp/continuous.py|
 |AI エージェント|research.py（監視）、triage/engine.py と triage/providers.py（説明）|
 |ローカル画面|webapp/ の *.js、dashboard.css、continuous.py。公開版は page.py|
 |配信と入力の防御|webapp/server.py、docs/SECURITY.md|

@@ -440,7 +440,8 @@ def test_versionless_and_wildcard_components_are_resolved_per_ecosystem():
                 ecosystem="githubactions",
                 purl="pkg:githubactions/actions/checkout@6.%2A.%2A"),
     ]
-    resolved, inferred, errors = _resolve_versions(packages, client)
+    resolved, inferred, errors, unreachable = _resolve_versions(packages, client)
+    assert unreachable == 0
     assert errors == []
     assert [p.version for p in resolved] == ["2.11.7", "3.1.0", "6.0.1"]
     assert [p.version_source.split(" (")[0] for p in resolved] == [
@@ -466,7 +467,8 @@ def test_unresolvable_refs_and_failed_lookups_stay_unchecked_and_visible():
                 purl="pkg:githubactions/pypa/gh-action-pypi-publish"
                      "@release%2Fv1"),
     ]
-    resolved, inferred, errors = _resolve_versions(packages, client)
+    resolved, inferred, errors, unreachable = _resolve_versions(packages, client)
+    assert unreachable == 0
     assert [p.version_source for p in resolved] == ["", ""]
     assert inferred == []
     assert len(errors) == 2

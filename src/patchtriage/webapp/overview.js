@@ -108,7 +108,7 @@ function findingTable(parent,rows,wide=false){
   if(wide&&row.policy&&row.policy.class!=='unknown')el(id,'small',row.policy.class_label,'class-name')
   const product=next();el(product,'span',row.package);if(wide)el(product,'span',row.version,'quiet')
   if(wide)el(next(),'span',row.target)
-  evidence(next(),row)
+  const signals=next();evidence(signals,row);discovery(signals,row)
   dotLabel(next(),...reaches[row.reach])
   const decision=next();decisionBadge(decision,row.decision);focusBadge(decision,row.policy)
   if(wide)row.review?badge(next(),'Needs review','orange'):el(next(),'span','Confirmed','quiet')

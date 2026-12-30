@@ -6,10 +6,11 @@ from . import policy
 from .models import Finding
 from .monitor import UTC, db, dump
 from .ssvc import assess
-from .watch import refresh
+from .watch import refresh, setup
 
 
 def prepare(path):
+    setup(path)
     with db(path) as c:
         c.execute("""CREATE TABLE IF NOT EXISTS reviews(
           seq INTEGER PRIMARY KEY, id TEXT, at TEXT, disposition TEXT,
@@ -60,6 +61,7 @@ def project(path, rows, detail=False):
     prepare(path)
     with db(path) as c:
         notes = {r["id"]:dict(r) for r in c.execute("SELECT * FROM reviews ORDER BY seq")}
+        discovered = dict(c.execute("SELECT id,at FROM discovered").fetchall())
     result = []
     seen = set()
     for row in rows:
@@ -70,6 +72,7 @@ def project(path, rows, detail=False):
         current = latest and note.get("at","")>=row["at"]
         reach = note["disposition"] if current else "unknown"
         result.append(dict(id=row["id"],target_id=row["target_id"],target=row["target"],cve=row["cve"],at=row["at"],
+            discovered=discovered.get(row["id"],""),
             package=row["inputs"]["package"]["name"], version=row["inputs"]["package"]["version"],
             kev=bool(a["supplemental"]["kev"]),
             poc=bool(row["inputs"]["enrichment"].get("exploit_references")

@@ -120,7 +120,7 @@ function vulnerability(data){
  if(f.nvd?.poc?.length||f.exploitdb?.poc?.length||row?.poc)badge(signals,'PoC','blue')
  if(f.nvd?.cvss!=null)badge(signals,'CVSS '+f.nvd.cvss.toFixed(1))
  if(f.epss)badge(signals,'EPSS '+(100*f.epss.score).toFixed(1)+'%')
- if(row){decisionBadge(signals,row.decision);focusBadge(signals,row.policy)}
+ if(row){decisionBadge(signals,row.decision);focusBadge(signals,row.policy);discovery(signals,row)}
  const tools=el(head,'div',null,'tools');button(tools,'Refresh',refresh,{symbol:'refresh'})
  if(!known&&!row){
   emptyState(panel(root),'search','No record of '+data.cve,'It is not in the collected intelligence or in any monitored asset.',[['Back to Intelligence',()=>navigate('Intelligence')]])
@@ -303,6 +303,7 @@ function settings(data){
   const out=el(actions,'span',null,'quiet');out.setAttribute('role','status')
  })
  el(box,'p','Collection runs in the background while PatchTriage is open. Pages read the local database only, so opening one never waits for a source. After a restart, KEV refreshes at once and the others only when their interval has passed.','quiet')
+ sbomChecks(data)
  setupGuide(s)
  const criteria=panel(root,'Triage criteria',{scope:'Version '+s.criteria.version}),rules=el(criteria,'dl',null,'facts')
  el(criteria,'p','SSVC decides the priority. These criteria order findings that share a decision, and AI agents receive the same text.','quiet')
@@ -317,6 +318,28 @@ function settings(data){
  el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')
  el(privacy,'p','Keys are never entered or shown in the browser. Only whether one is set is displayed.')
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
+}
+// The daily check sends package names, so it stays off until the user sets it.
+const checkStates={ok:['Up to date','var(--green)'],partial:['Incomplete, will retry','var(--amber)'],failed:['Failed, will retry','var(--red)'],
+ running:['Checking','var(--blue)'],waiting:['Waiting for the first check','var(--grey)'],not_triaged:['Run triage first','var(--grey)'],
+ no_sbom:['No SBOM attached','var(--grey)'],scan_file:['Scan file: scan again instead','var(--grey)']}
+function sbomChecks(data){
+ const on=data.settings.recheck,box=panel(root,'Daily SBOM check',{scope:on?'On':'Off',cls:'list'})
+ el(box,'p','Finds CVEs published after your last triage run. It matches each stored SBOM against OSV.dev once a day and adds new findings to Triage. Reports and existing decisions stay as they are.','quiet')
+ if(!on){
+  el(box,'p','It sends the package names and versions of those SBOMs to OSV.dev automatically. Package registries such as npm and PyPI also receive the names of packages listed without an exact version. It is off until you set PATCHTRIAGE_SBOM_RECHECK=1.','quiet')
+  return
+ }
+ if(!data.rechecks.length){el(box,'p','No assets yet.','quiet');return}
+ table(box,['Asset','Status','Last complete check','New in last check','Not checkable','Next'],data.rechecks,(r,[name,state,last,found,unchecked,next])=>{
+  el(name,'strong',r.name);dotLabel(state,...checkStates[r.state]);el(last,'span',r.success?stamp(r.success):'—')
+  el(found,'span',fmt(r.found),'num');const u=el(unchecked,'span',fmt(r.unchecked),'num');u.title='Packages without a usable version'
+  el(next,'span',r.next&&r.state!=='running'?until(r.next):'—')
+ })
+ const row=el(box,'div',null,'row'),b=button(row,'Check now',async()=>{
+  b.disabled=true
+  try{await send({action:'recheck'});out.textContent='Started';setTimeout(refresh,5000)}catch{out.textContent='Failed'}finally{b.disabled=false}
+ },{kind:'small'}),out=el(row,'span',null,'quiet');out.setAttribute('role','status')
 }
 const setupKeys=[
  {id:'nvd',name:'NVD API key',env:'NVD_API_KEY',tag:'Recommended · free',

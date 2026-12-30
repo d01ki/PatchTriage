@@ -433,6 +433,7 @@ class Resolution:
     version: str = ""
     basis: str = ""
     error: str = ""
+    unreachable: bool = False   # the registry did not answer; a retry can help
 
 
 def resolve(requests: list[Request], client: httpx.Client
@@ -460,7 +461,10 @@ def resolve(requests: list[Request], client: httpx.Client
         except (httpx.HTTPError, json.JSONDecodeError, AttributeError,
                 TypeError, ValueError) as exc:
             detail = str(exc) or exc.__class__.__name__
-            return Resolution(request, error=(
+            # An unknown package (404) stays unknown. Anything else may pass.
+            unknown = (isinstance(exc, httpx.HTTPStatusError)
+                       and exc.response.status_code in (404, 410))
+            return Resolution(request, unreachable=not unknown, error=(
                 f"{request.name} ({request.constraint or 'no version'}): "
                 f"{REGISTRY_LABELS[request.ecosystem]} lookup failed: "
                 f"{detail}"))

@@ -131,7 +131,7 @@ def main():
     shot = Shots(args.shots)
     with tempfile.TemporaryDirectory() as tmp, patch.dict(
         "os.environ", PATCHTRIAGE_CONFIG_DIR=tmp, PATCHTRIAGE_DEPLOYMENT_MODE="local",
-        PATCHTRIAGE_COOKIE_SECURE="false", PATCHTRIAGE_ALLOWED_HOSTS="", PATCHTRIAGE_AGENTS="0",
+        PATCHTRIAGE_COOKIE_SECURE="false", PATCHTRIAGE_ALLOWED_HOSTS="", PATCHTRIAGE_AGENTS="0", PATCHTRIAGE_SBOM_RECHECK="1",
         PATCHTRIAGE_X_ENABLED="1", X_BEARER_TOKEN="fixture"
     ), patch.object(continuous, "ACTIVE", True), sync_playwright() as pw:
         ui_fixture.seed_feed(continuous.feed(), datetime.now(timezone.utc) - timedelta(seconds=5))

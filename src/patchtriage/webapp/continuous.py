@@ -2,12 +2,15 @@
 import logging
 import os
 import threading
+from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
-from .. import config, feeds, monitor, policy, research, review, targets, watch
+from .. import config, feeds, monitor, policy, recheck, research, review, targets, watch
 
 log = logging.getLogger(__name__)
 ACTIVE = False
+_check_now = set()   # workspaces whose user asked for an SBOM check
+_wake = threading.Event()
 LOOPBACK = ("localhost","127.0.0.1","::1")
 
 
@@ -53,6 +56,38 @@ def assist(path,local,assets,failures):
     return None
 
 
+def recheck_sboms(path,stop):
+    """One pass over every stored SBOM that is due. One request chain at a time."""
+    from ..enrich.clients import enrich
+    from ..ingest.sbom import load_sbom_result
+    from .runner import asset_from_target
+
+    def evidence(findings):
+        enrich(findings,nvd_api_key=os.getenv("NVD_API_KEY"),vendor_sources="auto",
+               github_token=os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN"))
+
+    for local in sorted(path.parent.glob("sessions/*/targets/decisions.sqlite3")):
+        workspace = local.parent.parent.name
+        force = workspace in _check_now
+        _check_now.discard(workspace)
+        try:
+            recheck.setup(local)
+            assets = targets.load_targets(workspace)
+        except Exception as exc:
+            log.warning("SBOM check failed: %s",type(exc).__name__)
+            continue
+        for target in assets:
+            if stop.is_set():
+                return
+            try:
+                if recheck.due(local,target,lambda t=target: targets.load_summary(t["id"],workspace),
+                               datetime.now(monitor.UTC),force):
+                    recheck.check(local,path,target,asset_from_target(target),load_sbom_result,evidence)
+            except Exception as exc:
+                # The type only: messages can contain package names.
+                log.warning("SBOM check failed: %s",type(exc).__name__)
+
+
 def start(host,stop):
     global ACTIVE
     if (os.getenv("PATCHTRIAGE_DEPLOYMENT_MODE","local").strip().lower()!="local"
@@ -85,6 +120,19 @@ def start(host,stop):
                 except Exception as exc:
                     log.warning("Automatic review failed: %s",type(exc).__name__)
 
+    def sboms():
+        for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
+            try:
+                recheck.interrupted(local)
+            except Exception as exc:
+                log.warning("SBOM check failed: %s",type(exc).__name__)
+        while not stop.is_set():
+            recheck_sboms(path,stop)
+            _wake.wait(60)
+            _wake.clear()
+
+    if recheck.enabled():
+        threading.Thread(target=sboms,daemon=True).start()
     if os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1" and os.getenv("PATCHTRIAGE_AGENTS")=="1":
         threading.Thread(target=automatic,daemon=True).start()
     threading.Thread(target=feeds.worker,args=(path,stop,changed),daemon=True).start()
@@ -123,7 +171,9 @@ def state(workspace,url):
     return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
                 decisions=rows,activity=research.activity(local),
-                settings=dict(container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
+                rechecks=recheck.status(local,assets,lambda t: targets.summary_path(t["id"],workspace).exists())
+                    if recheck.enabled() else [],
+                settings=dict(recheck=recheck.enabled(),container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
                     github=bool(os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")),
                     nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),
                     agents=os.getenv("PATCHTRIAGE_AGENTS")=="1",
@@ -173,6 +223,12 @@ def update(workspace,body):
         return check_connection(body.get("source"))
     if body.get("action")=="sync":
         return {"status":feeds.request_sync(feed(),body.get("source"))}
+    if body.get("action")=="recheck":
+        if not recheck.enabled():
+            raise ValueError("disabled")
+        _check_now.add(workspace)
+        _wake.set()
+        return {"ok":True}
     local = private(workspace)
     assets = targets.load_targets(workspace)
     if body.get("action")=="review":
