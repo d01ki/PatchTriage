@@ -245,7 +245,7 @@ function agentCard(parent,data,row){
  for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · '+k.evidence)
  const actions=el(box,'div',null,'row'),out=el(box,'div')
  const run=(label,payload)=>button(actions,label,async e=>{
-  const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet')
+  const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet').id='agent-step';setTimeout(watchAgents,300)
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
    if(!r.notes.length)el(out,'p','No suggestion. '+agentReason(r.status)+'.','quiet')
@@ -271,26 +271,72 @@ function note(parent,n,row){
 }
 
 /* Agent Activity ------------------------------------------------------------ */
+const agentSteps=[['records','Public records','Reads the CVE record, from NVD if it is older'],['intelligence','Intelligence agent','Describes the product and the attack'],
+ ['triage','Triage agent','Uses those notes to propose SSVC inputs'],['analyst','Analyst','Checks the evidence and confirms an input'],['ssvc','SSVC table','Decides the priority']]
+const stepNames={records:'Reading public records of',intelligence:'Intelligence agent is researching',triage:'Triage agent is assessing'}
+function elapsed(at){
+ const s=Math.max(0,Math.round((Date.now()-new Date(at))/1000))
+ return s<60?s+' s':Math.floor(s/60)+' min '+s%60+' s'
+}
+// These survive a redraw of the page while a request is open.
+let agentView=null,agentBusy=false,agentSaving=false,agentMessage=''
+const openLogs=new Set()
+function agentLine(a){
+ if(a.running.length)return a.running.map(r=>stepNames[r.step]+' '+r.cve).join(' · ')
+ if(a.problem)return 'Not running. '+a.problem+' Nothing is sent until then.'
+ if(!a.left)return 'Not running. The daily request limit is reached.'
+ if(a.automatic&&a.paused)return 'Not running. The provider had a problem. Automatic research continues '+until(a.paused)+'.'
+ if(!a.waiting)return 'Not running. No finding is waiting.'+(a.automatic?' New findings start automatically.':'')
+ return a.automatic?'Not running. The next finding starts within 30 seconds.':'Not running. Research starts only when you ask for it.'
+}
+// Update the steps in place, so focus and open entries stay as they are.
+function agentLive(a){
+ if(!agentView)return
+ const only=a.running.length===1?agentSteps.findIndex(s=>s[0]===a.running[0].step):-1
+ agentSteps.forEach(([key],i)=>{
+  const [card,note]=agentView.cards[i],open=a.running.filter(r=>r.step===key)
+  card.className='point'+(open.length?' active':'')
+  open.length?card.setAttribute('aria-current','step'):card.removeAttribute('aria-current')
+  note.textContent=open.length?'Running · '+open.map(r=>r.cve+' · '+elapsed(r.at)).join(', '):
+   key==='analyst'?(agentView.notes?plural(agentView.notes,'finding')+' to check':'Nothing to check'):key==='ssvc'?'No AI':i<only?'Finished':'Idle'
+ })
+ agentView.scope.textContent=a.running.length?'Running':a.problem?'Setup needed':!a.left?'Daily limit reached':!a.automatic?'Manual':a.paused?'Paused':'Automatic'
+ const line=agentLine(a)
+ if(agentView.line.textContent!==line)agentView.line.textContent=line  // announced only when it changes
+}
 function agentPipeline(data){
- const a=data.agents,s=data.settings,state=a.problem?'Setup needed':a.paused?'Paused':!a.left?'Daily limit reached':s.automatic?'Automatic':'Manual'
- const box=panel(root,'Research pipeline',{scope:state}),steps=el(box,'ol',null,'points pipeline')
- for(const [name,text] of [['Intelligence agent','Describes the product and the attack from public records'],['Triage agent','Uses those notes to propose SSVC inputs'],
-  ['Analyst','Checks the evidence and confirms an input'],['SSVC table','Decides the priority']]){const li=el(steps,'li',null,'point');el(li,'strong',name);el(li,'span',text)}
- if(a.problem)el(box,'p',a.problem+' Nothing is sent until then.','notice')
- else if(a.paused)el(box,'p',agentReason(data.activity[0]?.status)+'. Automatic research continues '+until(a.paused)+'.','notice')
+ const a=data.agents,s=data.settings,box=panel(root),scope=sectionTitle(box,'Research pipeline',' ').children[1]
+ const auto=el(box,'div',null,'row auto'),toggle=button(auto,'',async()=>{
+  if(agentSaving)return
+  agentSaving=true  // not disabled, which would drop the keyboard focus
+  try{await send({action:'research',automatic:!a.automatic});agentMessage=''}catch{agentMessage='The setting was not saved.'}finally{agentSaving=false}
+  refresh()
+ },{kind:'switch'})
+ toggle.id='agent-auto';toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(a.automatic));toggle.setAttribute('aria-labelledby','agent-auto-name')
+ el(auto,'strong','Automatic research').id='agent-auto-name'
+ el(auto,'span',(a.automatic?'On. Works through the queue in the background':'Off. Nothing is sent until you start a finding')+', up to '+plural(+s.daily,'request')+' a day.','quiet')
+ const steps=el(box,'ol',null,'points'),cards=agentSteps.map(([,name,text])=>{
+  const li=el(steps,'li',null,'point');el(li,'strong',name);el(li,'span',text);return [li,el(li,'small')]
+ })
+ const line=el(box,'p',null,'agent-line');line.setAttribute('role','status')
+ agentView={cards,line,scope,notes:data.decisions.filter(r=>r.suggested).length}
+ agentLive(a)
+ if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.find(r=>r.status!=='running')?.status)+'.','notice')
  el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting','num')
  if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
   idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
  })
  const row=el(box,'div',null,'row'),b=button(row,'Research next finding',async()=>{
-  b.disabled=true;out.textContent='Researching…'
-  try{const r=await send({action:'research',next:true});out.textContent=r.status==='ok'?r.cve+': suggestion ready':(r.cve?r.cve+': ':'')+agentReason(r.status);setTimeout(refresh,3000)}
-  catch(e){out.textContent=e.message}finally{b.disabled=false}
- },{symbol:'sparkles',kind:'small'}),out=el(row,'span',null,'quiet');out.setAttribute('role','status')
- b.disabled=!!a.problem||!a.left||!a.waiting
+  agentBusy=b.disabled=true;out.textContent=agentMessage='';setTimeout(watchAgents,300)
+  try{const r=await send({action:'research',next:true});agentMessage=r.status==='ok'?r.cve+': suggestion ready':(r.cve?r.cve+': ':'')+agentReason(r.status)}
+  catch(e){agentMessage=e.message}finally{agentBusy=false}
+  if(current==='Agent Activity')refresh()
+ },{symbol:'sparkles',kind:'small'}),out=el(row,'span',agentMessage,'quiet');out.setAttribute('role','status')
+ b.id='agent-next';b.disabled=agentBusy||!!a.problem||!a.left||!a.waiting
 }
 function agentActivity(data){
  pageHeader('Agent Activity',data)
+ agentView=null
  if(data.agents)agentPipeline(data)
  const s=data.settings,box=panel(root,'Requests',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
  if(!data.activity.length){
@@ -301,6 +347,7 @@ function agentActivity(data){
  }
  for(const r of data.activity){
   const d=el(box,'details',null,'log'),head=el(d,'summary')
+  head.id='log-'+r.id;d.open=openLogs.has(r.id);d.ontoggle=()=>d.open?openLogs.add(r.id):openLogs.delete(r.id)
   el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status==='ok'?'Checked':r.status==='running'?'Running':'No result',r.status==='ok'?'green':r.status==='running'?'blue':'orange');el(head,'span',stamp(r.at),'quiet')
   el(d,'p',r.provider+' · '+r.model+' · prompt '+r.version+' · estimated cost '+(r.cost_usd==null?'unknown':'USD '+r.cost_usd),'quiet')
   if(!['ok','running'].includes(r.status))el(d,'p',agentReason(r.status)+'.')
@@ -341,7 +388,7 @@ function settings(data){
  const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
  const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
  line('X',s.x?'On':'Off','Optional and paid. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget. The maximum query cost is reserved before each request.')
- line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser':'Nothing is sent to an AI provider.')
+ line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser. Switch automatic research on or off in Agent Activity.':'Nothing is sent to an AI provider.')
  if(s.agents){
   const row=el(services,'div',null,'row'),b=button(row,'Test connection',async()=>{
    b.disabled=true;out.textContent='';try{out.textContent=(await send({action:'check',source:'ai'})).detail}catch{out.textContent='Failed'}finally{b.disabled=false}

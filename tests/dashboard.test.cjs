@@ -14,6 +14,7 @@ class Element {
   prepend(n){this.children.unshift(n)}
   replaceChildren(){this.children=[]}
   setAttribute(k,v){this.attrs[k]=v}
+  removeAttribute(k){delete this.attrs[k]}
   matches(){return false}
   set innerHTML(value){throw Error('HTML interpolation')}
   get text(){return [this.textContent,...this.children.map(c=>c.text)].join(' ')}
@@ -21,16 +22,16 @@ class Element {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function start(respond, search='', pathname='/') {
-  const nodes={}, requests=[], location={pathname,search,hash:''};
+function start(respond, search='', pathname='/', writes=null) {
+  const nodes={}, requests=[], timers=[], location={pathname,search,hash:''};
   const history={pushState(_,__,url){[location.pathname,location.search]=[url.split('?')[0],url.includes('?')?'?'+url.split('?')[1]:'']}};
   const window={addEventListener(){},history,innerHeight:900};
   const find=s=>nodes[s]??=new Element(s);
   const document={createElementNS:(_,t)=>new Element(t),createElement:t=>new Element(t),querySelector:find,
     querySelectorAll:()=>find('nav').children};
-  const fetch=async(url,options)=>{assert.equal(options,undefined,'no automatic writes');requests.push(url);return respond(url)};
-  vm.runInNewContext(script,{document,location,window,fetch,URLSearchParams,setInterval(){},TARGETS:[],notify(){}});
-  return {nodes,requests,main:find('#monitor main'),status:find('#monitor-status')};
+  const fetch=async(url,options)=>{if(writes&&options){writes.push(JSON.parse(options.body));return ok({ok:true})}assert.equal(options,undefined,'no automatic writes');requests.push(url);return respond(url)};
+  vm.runInNewContext(script,{document,location,window,fetch,URLSearchParams,setInterval(f){timers.push(f)},setTimeout(){},TARGETS:[],notify(){}});
+  return {nodes,requests,poll:timers.at(-1),main:find('#monitor main'),status:find('#monitor-status')};
 }
 const ok = body => ({ok:true,json:async()=>body});
 const run = (state='ok',success='2026-01-01T00:00:00Z') => ({source:'nvd',state,success,interval_minutes:120,count:1});
@@ -58,15 +59,39 @@ test('the agent pipeline shows its state, queue and reasons', async () => {
   const activity=[{id:1,cve:'CVE-2020-1234',role:'triage',status:'HTTP 401',at:'2026-01-01T00:00:00Z',provider:'p',model:'m',version:'4',answer:'[]',cost_usd:null}];
   const queue=[{id:'f',cve:'CVE-2020-1234',target:'<img src=x>',package:'demo',decision:'Scheduled'}];
   const view=async agents=>{
-    const app=start(()=>ok({...sample(),activity,agents:{problem:'',paused:'',left:7,waiting:1,queue,...agents},settings:{agents:true,daily:'10',automatic:true}}),'','/activity');
+    const app=start(()=>ok({...sample(),activity,agents:{problem:'',paused:'',left:7,waiting:1,queue,automatic:true,running:[],version:'1',...agents},settings:{agents:true,daily:'10',automatic:true}}),'','/activity');
     await settle();return [app.main.text,app.main.all(n=>n.tag==='button'&&n.text.includes('Research next finding'))[0]];
   };
   let [text,next]=await view({});
   for(const part of ['Automatic','7 of 10 requests left today','1 finding waiting','<img src=x>','API key rejected'])assert.ok(text.includes(part),part);
   assert.ok(!next.disabled);
-  [text]=await view({paused:new Date(Date.now()+6e5).toISOString()});assert.match(text,/Paused.*API key rejected\. Automatic research continues in 10 min/s);
+  [text]=await view({paused:new Date(Date.now()+6e5).toISOString()});assert.match(text,/Paused.*Automatic research continues in 10 min.*Last problem: API key rejected/s);
   [text,next]=await view({problem:'No AI provider is configured.'});assert.ok(text.includes('Setup needed')&&next.disabled);
   [text,next]=await view({left:0});assert.ok(text.includes('Daily limit reached')&&next.disabled);
+});
+
+test('the page follows the running step and switches automatic research', async () => {
+  const at=new Date().toISOString(),run=step=>({cve:'CVE-2020-1234',step,at}),writes=[];
+  let live={problem:'',paused:'',left:7,automatic:false,running:[],version:'1'};
+  const app=start(url=>ok(url.endsWith('agents=1')?{agents:live}:
+    {...sample(),agents:{...live,waiting:1,queue:[]},settings:{agents:true,daily:'10'}}),'','/activity',writes);
+  await settle();
+  const active=()=>app.main.all(n=>n.attrs['aria-current']==='step').map(n=>n.children[0].textContent);
+  const toggle=()=>app.main.all(n=>n.attrs.role==='switch')[0];
+  assert.match(app.main.text,/Not running. Research starts only when you ask for it/);
+  assert.deepEqual(active(),[]);assert.equal(toggle().attrs['aria-checked'],'false');assert.ok(app.nodes['#agents-live'].hidden);
+  for(const [step,name] of [['records','Public records'],['intelligence','Intelligence agent'],['triage','Triage agent']]){
+    live={...live,running:[run(step)],version:step};
+    await app.poll();await settle();
+    assert.deepEqual(active(),[name]);assert.match(app.main.text,/Running · CVE-2020-1234 · 0 s/);
+    assert.equal(app.nodes['#agents-live'].hidden,false);
+  }
+  const before=app.requests.length;await app.poll();await settle();
+  assert.equal(app.requests.length,before+1,'an unchanged state does not reload the page');
+  live={...live,automatic:true,running:[],version:'9'};
+  toggle().onclick();await settle();
+  assert.deepEqual(writes,[{action:'research',automatic:true}]);
+  assert.equal(toggle().attrs['aria-checked'],'true');assert.match(app.main.text,/next finding starts within 30 seconds/);
 });
 
 test('zero, not collected and failed are shown differently', async () => {
