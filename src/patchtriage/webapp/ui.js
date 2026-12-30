@@ -54,6 +54,11 @@ const plural=(n,one,many=one+'s')=>fmt(n)+' '+(n===1?one:many)
 const fullDate=d=>dayLabel(d)+(d.slice(0,4)===String(new Date().getUTCFullYear())?'':', '+d.slice(0,4))
 const dayLabel=d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})
 const stamp=d=>d?new Date(d).toLocaleString('en-US',{timeZone:'Asia/Tokyo',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false})+' JST':'Never'
+function until(d){
+ const minutes=Math.round((new Date(d)-Date.now())/60000)
+ return minutes<1?'due now':minutes<60?'in '+minutes+' min':'in '+Math.round(minutes/60)+' h'
+}
+const share=p=>p[1]?' '+Math.round(100*p[0]/p[1])+'%':''
 function ago(d){
  const minutes=Math.max(0,Math.round((Date.now()-new Date(d))/60000))
  if(minutes<1)return 'just now'
@@ -97,6 +102,15 @@ function pageHeader(title,data,{runs=true}={}){
  const tools=el(head,'div',null,'tools')
  if(runs&&data)syncStatus(tools,data)
  return tools
+}
+// The first NVD run takes minutes. Say so, because the lists fill up meanwhile.
+function firstSync(data){
+ const run=data.runs.nvd
+ if(!run?.progress||run.success)return
+ const box=el(root,'div',null,'sync-note');box.setAttribute('role','status')
+ icon(box,'refresh',18)
+ el(box,'span','First synchronization'+share(run.progress)+'. Results appear as they arrive and are kept for the next start.')
+ if(!data.settings.nvd)button(box,'Speed it up with a free NVD key',()=>navigate('Settings'),{kind:'link'})
 }
 function syncStatus(parent,data){
  const active=Object.values(data.runs).filter(r=>r.interval_minutes)

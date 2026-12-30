@@ -127,6 +127,23 @@ def validate_openai_key(key: str) -> tuple[bool, str]:
     return False, f"unexpected response: HTTP {r.status_code}"
 
 
+def validate_nvd_key(key: str) -> tuple[bool, str]:
+    """One record is enough: NVD answers an unknown key with 404."""
+    import httpx
+
+    from .monitor import NVD
+    try:
+        r = httpx.get(NVD, timeout=30, params={"resultsPerPage": 1},
+                      headers={"apiKey": key})
+    except httpx.HTTPError as exc:
+        return False, f"network error: {type(exc).__name__}"
+    if r.status_code == 200:
+        return True, "key is valid"
+    if r.status_code == 404:
+        return False, "NVD does not know this key (404) - check the key"
+    return False, f"unexpected response: HTTP {r.status_code}"
+
+
 def mask(secret: str) -> str:
     if len(secret) <= 10:
         return "*" * len(secret)

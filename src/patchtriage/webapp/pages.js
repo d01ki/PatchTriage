@@ -22,6 +22,7 @@ function runTriage(){
 /* Intelligence ------------------------------------------------------------ */
 function intelligence(data){
  pageHeader('Intelligence',data)
+ firstSync(data)
  const kev=data.runs.kev,strip=el(root,'div',null,'stats')
  const stat=(label,value,note)=>{const s=el(strip,'div',null,'stat');el(s,'span',label);el(s,'strong',fmt(value),'num');if(note)el(s,'small',note)}
  stat('Collected CVEs',data.collected)
@@ -255,33 +256,67 @@ function settings(data){
  pageHeader('Settings',data)
  const box=panel(root,'Collectors',{scope:'Public sources',cls:'list'}),s=data.settings
  const order=Object.keys(sourceNames),runs=Object.values(data.runs).sort((a,b)=>order.indexOf(a.source)-order.indexOf(b.source))
- table(box,['Source','Status','Interval','Records in last run','Last success',''],runs,(r,[name,state,interval,count,last,test])=>{
+ table(box,['Source','Status','Interval','Records in last run','Last success','Next',''],runs,(r,[name,state,interval,count,last,next,actions])=>{
   el(name,'strong',sourceNames[r.source]||r.source)
-  const [text,color]=!r.interval_minutes?['Off','var(--grey)']:r.state==='pending'?['Not synced yet','var(--grey)']:
-   r.state!=='ok'?['Failed ('+r.state+')','var(--red)']:r.stale?['Out of date','var(--amber)']:['Up to date','var(--green)']
+  const [text,color]=!r.interval_minutes?['Off','var(--grey)']:r.progress?['Syncing'+share(r.progress),'var(--blue)']:r.state==='pending'?['Not synced yet','var(--grey)']:
+   r.state!=='ok'?[r.state==='KeyRejected'?'API key rejected':'Failed ('+r.state+')','var(--red)']:r.stale?['Out of date','var(--amber)']:['Up to date','var(--green)']
   dotLabel(state,text,color)
   const m=r.interval_minutes;el(interval,'span',!m?'—':m<60?m+' min':m%1440?m/60+' h':m/1440+' day')
   el(count,'span',r.success?fmt(r.count):'—','num');el(last,'span',stamp(r.success))
-  if(['kev','nvd'].includes(r.source)){
-   const b=button(test,'Test connection',async()=>{
-    b.disabled=true;out.textContent='Testing…'
-    try{out.textContent=(await send({action:'check',source:r.source})).ok?'Connected':'Invalid response'}
-    catch{out.textContent='Connection failed'}finally{b.disabled=false}
+  el(next,'span',r.progress?'Running':r.interval_minutes&&r.next?until(r.next):'—')
+  const label=sourceNames[r.source]||r.source,act=(text,run,reload)=>{
+   const b=button(actions,text,async()=>{
+    b.disabled=true;out.textContent='';try{out.textContent=await run();if(reload)setTimeout(refresh,2000)}catch{out.textContent='Failed'}finally{b.disabled=false}
    },{kind:'small'})
-   b.setAttribute('aria-label',r.source.toUpperCase()+' connection test')
-   const out=el(test,'span',null,'quiet');out.setAttribute('role','status')
+   b.setAttribute('aria-label',text+': '+label)
   }
+  if(r.interval_minutes&&r.source!=='x')act('Sync now',async()=>({queued:'Started',running:'Already running',recent:'Synced a moment ago'}[(await send({action:'sync',source:r.source})).status]),true)
+  if(['kev','nvd'].includes(r.source))act('Test connection',async()=>{const c=await send({action:'check',source:r.source});return c.detail||(c.ok?'Connected':'Invalid response')})
+  const out=el(actions,'span',null,'quiet');out.setAttribute('role','status')
  })
- if(!runs.some(r=>r.source==='x'))el(box,'p','X is off. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget to collect trends.','quiet')
+ el(box,'p','Collection runs in the background while PatchTriage is open. Pages read the local database only, so opening one never waits for a source. After a restart, KEV refreshes at once and the others only when their interval has passed.','quiet')
+ setupGuide(s)
  const pair=el(root,'div',null,'pair')
  const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
  const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
- line('NVD API key',s.nvd?'Configured':'Not set','Optional. Raises the NVD request limit.')
- line('X',s.x?'On':'Off','The maximum query cost is reserved before each request.')
+ line('X',s.x?'On':'Off','Optional and paid. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget. The maximum query cost is reserved before each request.')
  line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser':'Nothing is sent to an AI provider.')
  const privacy=panel(pair,'Local workspace')
  el(privacy,'p','No sign-in. The console listens on this computer only, and browser data expires after 30 days of inactivity.')
  el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')
- el(privacy,'p','Settings come from environment variables. Restart the GUI after a change; secret values are never displayed.')
+ el(privacy,'p','Keys are never entered or shown in the browser. Only whether one is set is displayed.')
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
+}
+const setupKeys=[
+ {id:'nvd',name:'NVD API key',env:'NVD_API_KEY',tag:'Recommended · free',
+  why:'NVD allows 50 requests per 30 seconds with a key and 5 without. The first synchronization is several times faster.',
+  url:'https://nvd.nist.gov/developers/request-an-api-key',steps:'Enter your email on the NVD page, open the link you receive within 7 days, and copy the key.'},
+ {id:'github',name:'GitHub token',env:'GITHUB_TOKEN',tag:'Optional · free',
+  why:'Needed for private repositories. It also raises the GitHub request limit for imports.',
+  url:'https://github.com/settings/personal-access-tokens/new',steps:'Create a fine-grained token with read-only access to Contents and Metadata of the repositories you import.'},
+ {id:'agents',name:'AI agents',env:'PATCHTRIAGE_AGENTS',tag:'Optional · paid',
+  why:'Agents propose evidence for unconfirmed inputs. SSVC decides with or without them.',
+  steps:'Set PATCHTRIAGE_AGENTS=1 together with one provider and its key. .env.example lists the names.'}]
+function setupGuide(s){
+ const missing=setupKeys.filter(k=>!s[k.id]).length
+ const box=panel(root,'Setup',{scope:missing?'Everything works without keys':'Complete',cls:'setup'})
+ for(const k of setupKeys){
+  const row=el(box,'div',null,'setup-row'),text=el(row,'div'),head=el(text,'div',null,'row')
+  el(head,'strong',k.name);badge(head,s[k.id]?'Configured':k.tag,s[k.id]?'green':'')
+  el(text,'p',k.why,'quiet')
+  if(!s[k.id]){const p=el(text,'p',k.steps+' ');if(k.url)link(p,k.url,'Open the page')}
+  el(row,'code',k.env)
+ }
+ if(!missing)return
+ el(box,'h3','How to set a key')
+ const list=el(box,'ol',null,'setup-steps'),step=(text,code)=>{const li=el(list,'li');el(li,'span',text);if(code)el(li,'code',code)}
+ if(s.container){
+  step('In the PatchTriage folder, create your settings file (PowerShell, macOS and Linux):','cp .env.example .env')
+  step('Open .env in a text editor and paste the key after the equals sign:','NVD_API_KEY=your-key')
+  step('Apply it. Collected data is kept:','docker compose up -d gui')
+ }else{
+  step('Stop PatchTriage with Ctrl+C and run the setup wizard. It checks and saves the keys:','patchtriage setup')
+  step('Start it again. Collected data is kept:','patchtriage serve')
+ }
+ step('Come back here. Select Test connection next to NVD to confirm that the key is accepted.')
 }

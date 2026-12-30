@@ -827,10 +827,18 @@ def setup():
     label = "NVD API key (optional, faster NVD enrichment)"
     if current_nvd:
         label += f" [current: {cfgmod.mask(current_nvd)}]"
+    else:
+        console.print("[dim]Free key: https://nvd.nist.gov/developers/"
+                      "request-an-api-key[/dim]")
     nvd = typer.prompt(label, default="", show_default=False,
                        hide_input=hidden).strip()
     if nvd:
-        cfg["NVD_API_KEY"] = nvd
+        with console.status("validating key against NVD..."):
+            ok, msg = cfgmod.validate_nvd_key(nvd)
+        console.print(f"[green]OK: {msg}[/green]" if ok else f"[red]{msg}[/red]")
+        # NVD is often slow. An unreachable service must not lose the key.
+        if ok or typer.confirm("Save it anyway?", default=False):
+            cfg["NVD_API_KEY"] = nvd
 
     # 3. GitHub token (optional - public GHSA works without one)
     current_github = cfg.get("GITHUB_TOKEN", "")

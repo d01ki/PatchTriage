@@ -80,7 +80,7 @@ def propose(path, key, records, context=None, provider=None):
     model = resolve_model(name)
     day = datetime.now(UTC).isoformat()
     fp = digest([name,model,PROMPT,role,payload])
-    limit = max(0,min(500,int(os.getenv("PATCHTRIAGE_DAILY_CALLS","10"))))
+    limit = max(0,min(500,int(os.getenv("PATCHTRIAGE_DAILY_CALLS") or "10")))
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
         prior = c.execute("SELECT answer FROM research WHERE fingerprint=? AND status='ok' "

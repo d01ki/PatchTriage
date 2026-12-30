@@ -12,6 +12,11 @@ out/
 benchmarks/out/
 verification_report.json
 
-# Local Claude Code guidance (kept out of the repository)
-CLAUDE.md
-.claude/
+# Keys and local settings. .env.example is the committed template.
+.env
+.env.*
+!.env.example
+
+# Personal Claude Code settings. CLAUDE.md and shared skills are committed.
+CLAUDE.local.md
+.claude/settings.local.json

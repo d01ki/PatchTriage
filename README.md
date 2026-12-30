@@ -47,6 +47,18 @@ cd PatchTriage
 docker compose build
 ```
 
+Optional but recommended: a free NVD API key makes the first data collection
+several times faster. Everything also works without it.
+
+```powershell
+Copy-Item .env.example .env
+notepad .env                    # paste the key after NVD_API_KEY=
+```
+
+[Request the key](https://nvd.nist.gov/developers/request-an-api-key) with an
+email address, then open the link NVD sends you. `.env` is ignored by Git and
+also holds the other [optional settings](#optional-settings).
+
 **3. Run** — pick one.
 
 | | Command | Best for |
@@ -86,13 +98,31 @@ To look around first, select **Run the offline demo** in **Assets**.
 | Agent Activity | Requests made by the optional AI agents |
 | Settings | Collector status and connection tests |
 
-Collectors start with the GUI and need Internet access; the first NVD
-synchronization can take several minutes. A dash means not collected yet, `0`
-means collected with no match. AI and X are off by default, and X also requires
-a per-post rate and a daily USD limit. Set `PATCHTRIAGE_MONITOR=0` before
+A dash means not collected yet, `0` means collected with no match. AI and X are
+off by default, and X also requires a per-post rate and a daily USD limit. Set `PATCHTRIAGE_MONITOR=0` before
 starting to use the GUI without monitoring. See
 [continuous monitoring](docs/GUIDE.md#local-continuous-monitoring) for settings
 and limitations.
+
+#### When is data collected?
+
+In the background while the GUI runs, never while you open a page. Data stays
+in a local database (a Docker volume), so a restart does not download it again.
+
+| Source | Used for | Refreshed |
+|---|---|---|
+| CISA KEV | Known exploitation | At every start, then every 15 minutes |
+| NVD | CVE details, CVSS, PoC references | Every 2 hours, changed records only |
+| FIRST EPSS | Exploitation probability | Daily, one file |
+| GitHub Advisory | Aliases | Every 3 hours, changed records only |
+| CVE.org, Exploit-DB | CISA SSVC values, public exploits | Hourly / every 6 hours, 20 CVEs at a time |
+
+Only the first start is slow: NVD's last 30 days are loaded newest first, then
+the publications of the last 90 days. The first CVEs appear in under a minute,
+each part is saved as it arrives, and an interrupted run continues where it
+stopped. After a restart, only sources whose interval has passed are requested.
+**Settings** shows the progress and next run of each source, and has a **Sync now**
+button.
 
 ### B. Guided terminal run
 
@@ -118,15 +148,20 @@ a public deployment.
 
 ### Optional settings
 
-Set these in the same PowerShell window before `docker compose ...`. All are
-optional.
+Put these in `.env` (copy `.env.example`, which explains every setting), then run
+`docker compose up -d gui` to apply them. A variable set in the shell wins over
+the file.
 
 | Variable | Purpose |
 |---|---|
-| `$env:GITHUB_TOKEN = "..."` | Private repositories; higher GitHub rate limits |
-| `$env:NVD_API_KEY = "..."` | Faster NVD enrichment |
-| `$env:PATCHTRIAGE_AI_PROVIDER = "anthropic"` + `$env:ANTHROPIC_API_KEY = "..."` | AI explanations ([details](docs/GUIDE.md#optional-ai-explanations)) |
-| `$env:PATCHTRIAGE_PORT = "9000"` | Use another GUI port |
+| `NVD_API_KEY` | Faster NVD collection and enrichment (free) |
+| `GITHUB_TOKEN` | Private repositories; higher GitHub rate limits (free) |
+| `PATCHTRIAGE_AI_PROVIDER` + `ANTHROPIC_API_KEY` | AI explanations ([details](docs/GUIDE.md#optional-ai-explanations)) |
+| `PATCHTRIAGE_AGENTS=1` | AI agents that propose evidence for your review |
+| `PATCHTRIAGE_PORT` | Use another GUI port |
+
+**Settings** in the GUI shows which keys are set. **Test connection** confirms
+that NVD accepts yours.
 
 ### Inputs
 

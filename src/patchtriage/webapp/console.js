@@ -76,6 +76,7 @@ function showRoute(){
  refresh()
 }
 function render(data){
+ syncing=Object.values(data.runs).some(r=>r.progress)
  sidebar(data)
  if(current==='Assets')return
  root.replaceChildren();rendered=current
@@ -126,4 +127,9 @@ async function refresh(){
 window.monitorRoute=showRoute
 window.addEventListener('popstate',showRoute)
 showRoute()
-setInterval(()=>{if(current==='Overview'&&!document.hidden&&!root.matches(':focus-within'))refresh()},60000)
+// Every minute, and every ten seconds while a synchronization fills the page.
+let ticks=0,syncing=false
+setInterval(()=>{
+ if((++ticks%6&&!syncing)||!['Overview','Settings'].includes(current)||document.hidden||root.matches(':focus-within'))return
+ refresh()
+},10000)

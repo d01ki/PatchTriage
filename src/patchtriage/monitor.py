@@ -55,15 +55,35 @@ def initialize(path):
         CREATE TABLE IF NOT EXISTS x_daily(day TEXT PRIMARY KEY, count INTEGER, partial INTEGER);
         CREATE TABLE IF NOT EXISTS coverage(source TEXT PRIMARY KEY, since TEXT);
         CREATE TABLE IF NOT EXISTS poc_dates(cve TEXT PRIMARY KEY, day TEXT);
+        CREATE TABLE IF NOT EXISTS slices(source TEXT, field TEXT, since TEXT, until TEXT,
+          done INTEGER DEFAULT 0, PRIMARY KEY(source,field,since));
+        CREATE TABLE IF NOT EXISTS schedule(source TEXT PRIMARY KEY, running INTEGER DEFAULT 0,
+          done INTEGER DEFAULT 0, total INTEGER DEFAULT 0, next TEXT);
         PRAGMA user_version=1;
         """)
 
 
-def get(url, **kw):
+def get(url, limit=0, **kw):
+    """JSON by default. With ``limit``, the raw body, refused beyond that many bytes."""
     kw.setdefault("timeout", 20)
-    res = httpx.get(url, **kw)
-    res.raise_for_status()
-    return res.json()
+    if not limit:
+        res = httpx.get(url, **kw)
+        res.raise_for_status()
+        return res.json()
+    redirected = kw.pop("redirected", False)
+    body = bytearray()
+    with httpx.stream("GET", url, **kw) as res:
+        if res.next_request and not redirected:
+            target = res.next_request.url
+            if (target.scheme, target.host) != ("https", httpx.URL(url).host):
+                raise ValueError("unexpected redirect")
+            return get(str(target), limit, **kw, redirected=True)
+        res.raise_for_status()
+        for chunk in res.iter_raw():
+            body += chunk
+            if len(body) > limit:
+                raise ValueError("response too large")
+    return bytes(body)
 
 
 def named_aliases(record):
@@ -101,6 +121,10 @@ def nvd_record(v):
                 poc=refs, url="https://nvd.nist.gov/vuln/detail/" + v["id"])
 
 
+class KeyRejected(ValueError):
+    """NVD answers an unknown API key with 404, which looks like a missing page."""
+
+
 def nvd_page(fetch, wait, **request):
     """One slow page must not discard the many pages already read."""
     for attempt in range(3):
@@ -108,6 +132,8 @@ def nvd_page(fetch, wait, **request):
             return fetch(NVD, timeout=60, **request)
         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
             status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else 503
+            if status == 404 and request.get("headers"):
+                raise KeyRejected("NVD_API_KEY") from None
             if attempt == 2 or status != 429 and status < 500:
                 raise
             # NVD counts requests in a rolling 30-second window.
@@ -162,6 +188,42 @@ def backup(path, destination):
             raise ValueError("invalid backup")
 
 
+def store(c, source, rows, stamp, old):
+    """Write changed records. ``rows`` maps a CVE to its record, or to None when delisted."""
+    # Scores are recalculated daily for every CVE. Keeping each day would add
+    # tens of thousands of rows a day that no decision or chart reads.
+    versioned = source != "epss"
+    for key, value in rows.items():
+        if not CVE.fullmatch(key):
+            raise ValueError("bad identifier")
+        if value and source in ("kev", "cve", "github", "nvd"):
+            names = named_aliases(value)
+            if names:
+                value = dict(value, names=names, name_keys=[name_key(n) for n in names])
+        h = digest(value) if value else None
+        if h == old.get(key):
+            continue
+        if versioned:
+            c.execute("UPDATE evidence SET current=0 WHERE source=? AND cve=? AND current=1",
+                      (source, key))
+        else:
+            c.execute("DELETE FROM evidence WHERE source=? AND cve=?", (source, key))
+        if h:
+            c.execute("INSERT INTO evidence VALUES(?,?,?,?,?,1) ON CONFLICT(source,cve,hash) "
+                      "DO UPDATE SET current=1", (source, key, h, dump(value), stamp))
+        if versioned:
+            c.execute("INSERT INTO changes(cve,source,old,new,at) VALUES(?,?,?,?,?)",
+                      (key, source, old.get(key), h, stamp))
+
+
+def current(c, source):
+    return dict(c.execute("SELECT cve,hash FROM evidence WHERE current=1 AND source=?", (source,)))
+
+
+def succeeded(c, source, stamp, count):
+    c.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)", (source, stamp, stamp, "ok", count))
+
+
 def sync(path, source, loader, fetch=get, now=None):
     now = now or datetime.now(UTC)
     stamp = now.isoformat()
@@ -169,9 +231,11 @@ def sync(path, source, loader, fetch=get, now=None):
         last = c.execute("SELECT success FROM runs WHERE source=?", (source,)).fetchone()
     try:
         rows = loader(fetch, datetime.fromisoformat(last[0]) if last and last[0] else None, now)
+        if rows is None:
+            return True  # The loader saved its own checkpoints and its success.
         with db(path) as c:
             c.execute("BEGIN IMMEDIATE")
-            old = dict(c.execute("SELECT cve,hash FROM evidence WHERE current=1 AND source=?", (source,)))
+            old = current(c, source)
             missing = old.keys() - rows.keys() if source in ("kev", "x") else set()
             if source == "kev" and len(missing) > max(1, len(old) * .05):
                 raise ValueError("catalog shrink")
@@ -183,29 +247,8 @@ def sync(path, source, loader, fetch=get, now=None):
             if source in ("cve","exploitdb"):
                 c.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)",
                               [(source,k,stamp) for k in rows])
-            for key in rows.keys() | missing:
-                if not CVE.fullmatch(key):
-                    raise ValueError("bad identifier")
-                value = rows.get(key)
-                if value and source in ("kev", "cve", "github", "nvd"):
-                    names = named_aliases(value)
-                    if names:
-                        value = dict(value, names=names, name_keys=[name_key(n) for n in names])
-                h = digest(value) if value else None
-                if h == old.get(key):
-                    continue
-                c.execute("UPDATE evidence SET current=0 WHERE source=? AND cve=? AND current=1",
-                          (source, key))
-                if h:
-                    c.execute("INSERT INTO evidence VALUES(?,?,?,?,?,1) ON CONFLICT(source,cve,hash) "
-                              "DO UPDATE SET current=1", (source, key, h, dump(value), stamp))
-                c.execute("INSERT INTO changes(cve,source,old,new,at) VALUES(?,?,?,?,?)",
-                          (key, source, old.get(key), h, stamp))
-            covers = getattr(loader, "covers", None)
-            if covers:
-                c.execute("INSERT OR REPLACE INTO coverage VALUES(?,?)", (source, covers.isoformat()))
-            c.execute("INSERT OR REPLACE INTO runs VALUES(?,?,?,?,?)",
-                      (source, stamp, stamp, "ok", len(rows)))
+            store(c, source, {**rows, **dict.fromkeys(missing)}, stamp, old)
+            succeeded(c, source, stamp, len(rows))
         return True
     except Exception as exc:
         status = type(exc).__name__

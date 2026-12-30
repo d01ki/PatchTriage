@@ -33,7 +33,10 @@ def start(host,stop):
     def changed():
         for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
             try:
-                watch.advance(local,path)
+                # Drain the backlog: a first NVD run adds tens of thousands of
+                # changes, and a KEV addition must not wait behind them.
+                while watch.advance(local,path) and not stop.is_set():
+                    pass
             except Exception as exc:
                 log.warning("Workspace refresh failed: %s",type(exc).__name__)
 
@@ -109,11 +112,13 @@ def state(workspace,url):
     return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
                 decisions=rows,activity=research.activity(local),
-                settings=dict(nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),
+                settings=dict(container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
+                    github=bool(os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")),
+                    nvd=bool(os.getenv("NVD_API_KEY")),x="x" in feeds.sources(feed()),
                     agents=os.getenv("PATCHTRIAGE_AGENTS")=="1",
                     automatic=os.getenv("PATCHTRIAGE_AUTO_AGENTS")=="1",
                     provider=os.getenv("PATCHTRIAGE_AI_PROVIDER",""),
-                    daily=os.getenv("PATCHTRIAGE_DAILY_CALLS","10")))
+                    daily=os.getenv("PATCHTRIAGE_DAILY_CALLS") or "10"))
 
 
 def vulnerability(workspace,url):
@@ -138,8 +143,10 @@ def check_connection(source):
         key=os.getenv("NVD_API_KEY")
         response=httpx.get(monitor.NVD, params={"resultsPerPage":1},
                            headers={"apiKey":key} if key else {}, timeout=30)
+        if response.status_code==404 and key:
+            return {"ok":False,"detail":"API key rejected"}
         response.raise_for_status()
-        return {"ok":"vulnerabilities" in response.json()}
+        return {"ok":"vulnerabilities" in response.json(),"detail":"Connected, key accepted" if key else ""}
     if source=="kev":
         response=httpx.get(monitor.KEV,timeout=8)
         response.raise_for_status()
@@ -150,6 +157,8 @@ def check_connection(source):
 def update(workspace,body):
     if body.get("action")=="check":
         return check_connection(body.get("source"))
+    if body.get("action")=="sync":
+        return {"status":feeds.request_sync(feed(),body.get("source"))}
     local = private(workspace)
     assets = targets.load_targets(workspace)
     if body.get("action")=="review":
