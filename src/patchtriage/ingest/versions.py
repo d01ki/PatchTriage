@@ -31,7 +31,9 @@ from urllib.parse import quote
 
 import httpx
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
-from packaging.version import InvalidVersion, Version
+from packaging.version import Version
+
+from ..plan import _number
 
 TIMEOUT_SECONDS = 15
 MAX_WORKERS = 4
@@ -71,7 +73,7 @@ class Release:
 def _parse(value: str) -> Version | None:
     try:
         return Version(str(value).strip().lstrip("vV"))
-    except InvalidVersion:
+    except ValueError:
         return None
 
 
@@ -86,7 +88,7 @@ def _wildcard_prefix(constraint: str) -> tuple[int, ...] | None:
             return tuple(prefix)
         if not part.isdigit():
             return None
-        prefix.append(int(part))
+        prefix.append(_number(part))
     return None
 
 
@@ -97,7 +99,7 @@ def _caret_tilde(constraint: str) -> str | None:
     if not match:
         return None
     op, major, minor, patch = match.groups()
-    x, y, z = int(major), int(minor or 0), int(patch or 0)
+    x, y, z = _number(major), _number(minor or 0), _number(patch or 0)
     lower = f"{x}.{y}.{z}"
     if op == "~":
         # ~1.2.3 / ~1.2 -> <1.3 ; ~1 -> <2

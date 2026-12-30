@@ -25,12 +25,15 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional, Protocol
 
 from ..models import Finding
+from .. import policy
 from ..ssvc import assess, triage_from_assessment
 from .providers import (
     AIProvider,
     ANTHROPIC_DEFAULT_MODEL,
     ANTHROPIC_DEFAULT_SCREEN_MODEL,
     AnthropicProvider,
+    anthropic_request,
+    anthropic_tool_input,
     make_provider,
     resolve_model,
     resolve_provider_name,
@@ -54,8 +57,10 @@ Rules:
 - Distinguish observed exploitation (KEV/PoC) from predictive EPSS evidence.
 - No available fix means mitigation or investigation, not patching.
 - Call out low-confidence SSVC inputs that need human confirmation.
+- `policy` in the finding applies the criteria below. Explain with them; do not reclassify.
 - Be concise and concrete. Output via the `triage` tool only.
-"""
+
+""" + policy.prompt()
 
 TRIAGE_TOOL = {
     "name": "triage",
@@ -93,12 +98,19 @@ class TriageBackend(Protocol):
     def triage(self, finding: Finding) -> dict: ...
 
 
+def _decide(f: Finding, backend: str) -> dict:
+    """The SSVC decision, with the criteria that order equal decisions."""
+    result = triage_from_assessment(assess(f), backend=backend)
+    result["policy"] = policy.evaluate(f, result["ssvc"])
+    return result
+
+
 # ------------------------------------------------------------------ baseline
 class SSVCBackend:
     """Deterministic CERT/CC SSVC Deployer decision backend."""
 
     def triage(self, f: Finding) -> dict:
-        return triage_from_assessment(assess(f), backend="ssvc")
+        return _decide(f, "ssvc")
 
 
 class RulesBackend(SSVCBackend):
@@ -106,10 +118,34 @@ class RulesBackend(SSVCBackend):
 
 
 def _finding_payload(f: Finding) -> str:
-    payload = f.model_dump(mode="json", exclude={"triage", "description"})
-    payload["description"] = f.description[:600]
-    payload["ssvc_assessment"] = assess(f).model_dump(mode="json")
-    return json.dumps(payload)
+    """What an AI provider receives about one finding.
+
+    An allow-list: public vulnerability facts, the package, and the SSVC
+    categories. Host and repository names, owners, notes, context sources,
+    scanner references and local paths never leave the machine.
+    """
+    decision = _decide(f, "ssvc")
+    points = {key: {k: value[k] for k in ("value", "label", "confidence", "needs_confirmation")}
+              for key, value in decision["ssvc"].items()
+              if isinstance(value, dict) and "needs_confirmation" in value}
+    enrichment = f.enrichment.model_dump(mode="json", include={
+        "epss_score", "epss_percentile", "in_cisa_kev", "kev_ransomware", "kev_due_date",
+        "nvd_cvss_score", "nvd_cvss_vector", "nvd_cvss_version", "cwe_ids"})
+    return json.dumps({
+        "vuln_id": f.vuln_id,
+        "title": f.title[:300],
+        "description": f.description[:600],
+        "severity": f.severity.value,
+        "cvss_score": f.cvss_score,
+        "package": f.package.model_dump(mode="json", include={
+            "name", "version", "ecosystem", "fixed_version", "fix_state"}),
+        "enrichment": enrichment,
+        "public_exploit_references": len(f.enrichment.exploit_references),
+        "ssvc_assessment": {**points, **{k: decision["ssvc"][k] for k in (
+            "decision_label", "priority", "suggested_deadline_days", "recommended_action",
+            "decision_path", "needs_confirmation")}},
+        "policy": decision["policy"],
+    })
 
 
 def _merge_ai_recommendation(f: Finding, recommendation: dict,
@@ -120,7 +156,7 @@ def _merge_ai_recommendation(f: Finding, recommendation: dict,
     a separate explanation in ``ai_recommendation`` so reports can label it
     and an AI outage never changes what the decision record says.
     """
-    result = triage_from_assessment(assess(f), backend=backend)
+    result = _decide(f, backend)
     result["ai_recommendation"] = {
         "rationale": str(recommendation.get("rationale") or ""),
         "action": recommendation.get("action"),
@@ -354,14 +390,7 @@ BATCH_STATUS_RETRIES = 5
 
 def _batch_entry_recommendation(result) -> dict:
     """Return the validated triage tool input of one succeeded entry."""
-    for block in result.result.message.content:
-        if block.type == "tool_use" and block.name == "triage":
-            payload = block.input
-            if not isinstance(payload, dict):
-                raise RuntimeError(
-                    "AI provider returned a non-object recommendation")
-            return _validate_recommendation(dict(payload))
-    raise RuntimeError("batch entry has no triage tool call")
+    return _validate_recommendation(anthropic_tool_input(result.result.message, "triage"))
 
 
 def run_triage_batch(findings: list[Finding], model: str | None = None,
@@ -397,15 +426,7 @@ def run_triage_batch(findings: list[Finding], model: str | None = None,
 
     requests = [{
         "custom_id": f"finding-{i}",
-        "params": {
-            "model": model,
-            "max_tokens": 1024,
-            "system": [{"type": "text", "text": TRIAGE_SYSTEM_PROMPT,
-                        "cache_control": {"type": "ephemeral"}}],
-            "messages": [{"role": "user", "content": _finding_payload(f)}],
-            "tools": [TRIAGE_TOOL],
-            "tool_choice": {"type": "tool", "name": "triage"},
-        },
+        "params": anthropic_request(model, TRIAGE_SYSTEM_PROMPT, _finding_payload(f), TRIAGE_TOOL),
     } for i, f in enumerate(findings)]
 
     def _fail_all(reason: str) -> list[Finding]:

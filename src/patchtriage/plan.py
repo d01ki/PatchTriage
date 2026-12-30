@@ -13,7 +13,7 @@ from collections import defaultdict
 from functools import cmp_to_key
 import re
 
-from packaging.version import InvalidVersion, Version
+from packaging.version import Version
 from typing import Optional
 
 from pydantic import BaseModel, Field
@@ -75,7 +75,7 @@ _MAVEN_QUALIFIERS = {
 
 def _prerelease_key(value: str) -> tuple:
     return tuple(
-        (0, int(part)) if part.isdigit() else (1, part.lower())
+        (0, _number(part)) if part.isdigit() else (1, part.lower())
         for part in value.split(".")
     )
 
@@ -85,7 +85,7 @@ def _semver_key(value: str) -> tuple | None:
     if not match:
         return None
     major, minor, patch, prerelease = match.groups()
-    release = (int(major), int(minor), int(patch or 0))
+    release = (_number(major), _number(minor), _number(patch or 0))
     # A release is newer than any of its prereleases.
     return release, 1 if prerelease is None else 0, (
         () if prerelease is None else _prerelease_key(prerelease)
@@ -95,7 +95,7 @@ def _semver_key(value: str) -> tuple | None:
 def _pep440_key(value: str) -> Version | None:
     try:
         return Version(value.strip())
-    except InvalidVersion:
+    except ValueError:
         return None
 
 
@@ -114,7 +114,7 @@ def _maven_key(value: str) -> tuple | None:
     release: list[int] = []
     index = 0
     while index < len(tokens) and tokens[index].isdigit():
-        release.append(int(tokens[index]))
+        release.append(_number(tokens[index]))
         index += 1
     while len(release) > 1 and release[-1] == 0:
         release.pop()
@@ -124,7 +124,7 @@ def _maven_key(value: str) -> tuple | None:
     rank = _MAVEN_QUALIFIERS.get(qualifier, 7)
     qualifier_text = "" if qualifier in _MAVEN_QUALIFIERS else qualifier
     tail = tuple(
-        (0, int(token)) if token.isdigit() else (1, token)
+        (0, _number(token)) if token.isdigit() else (1, token)
         for token in tokens[index + 1:]
     )
     return tuple(release or [0]), rank, qualifier_text, tail
@@ -187,7 +187,7 @@ def _debian_part_compare(left: str, right: str) -> int:
 def _debian_version(value: str) -> tuple[int, str, str]:
     epoch_text, separator, remainder = value.partition(":")
     if separator and epoch_text.isdigit():
-        epoch = int(epoch_text)
+        epoch = _number(epoch_text)
     else:
         epoch, remainder = 0, value
     upstream, separator, revision = remainder.rpartition("-")
@@ -205,13 +205,23 @@ def _debian_compare(left: str, right: str) -> int:
     return upstream or _debian_part_compare(left_revision, right_revision)
 
 
+def _number(text) -> int:
+    """int() for version parts from untrusted documents.
+
+    Python refuses to convert very long digit strings, and one such version
+    would abort the whole run. Absurd parts simply sort last.
+    """
+    text = str(text)
+    return int(text) if text.isascii() and len(text) <= 100 else 10 ** 100
+
+
 def _natural_key(value: str) -> tuple:
     parts = []
     for part in _NATURAL_PART.findall(value.strip()):
         if part == "~":
             parts.append((-1, ""))
         elif part.isdigit():
-            parts.append((1, int(part)))
+            parts.append((1, _number(part)))
         elif part.isalpha():
             parts.append((2, part.lower()))
         else:

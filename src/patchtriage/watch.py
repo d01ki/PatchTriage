@@ -64,7 +64,11 @@ def refresh(c, feed, condition, args):
                 # The current refs drop KEV; the snapshot explicitly carries the hold.
                 f = Finding.model_validate(before["inputs"])
             if not withdrawn and "nvd" in evidence and evidence["nvd"][1].get("status")!="Rejected":
-                refs = evidence["nvd"][1]["poc"]
+                record = evidence["nvd"][1]
+                refs = record["poc"]
+                # Fill what enrichment did not fetch; never replace its values.
+                e.nvd_cvss_vector = e.nvd_cvss_vector or record.get("vector", "")
+                e.cwe_ids = e.cwe_ids or record.get("cwes", [])
                 e.exploit_references = sorted(set(e.exploit_references + refs))
             if not withdrawn and "exploitdb" in evidence:
                 e.exploit_references = sorted(set(e.exploit_references + evidence["exploitdb"][1]["poc"]))

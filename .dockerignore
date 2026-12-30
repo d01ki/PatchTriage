@@ -1,0 +1,14 @@
+# Keep secrets, history and local output out of the build context.
+.env
+.git
+.github
+.venv
+.pytest_cache
+**/__pycache__
+**/*.egg-info
+build
+dist
+out
+docs
+tests
+benchmarks

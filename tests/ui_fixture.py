@@ -17,6 +17,8 @@ PRODUCTS = [
     ("batch-worker", "Library", 41, "controlled", "mef_failure", "marginal", "yes"),
     ("internal-tools", "Utility", 186, "small", "degraded", "negligible", "no"),
 ]
+VECTORS = ["CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+           "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N"]
 # Named rows match the design reference: identifier, KEV, PoC, reachability.
 NAMED = {
     "edge-gateway": [("CVE-2026-48102", True, True, "reachable")],
@@ -50,7 +52,7 @@ def seed_feed(path, now):
             rows[cve(number)] = dict(
                 description="Improper input validation in an example component allows remote impact.",
                 published=(midnight + (local - midnight) * (i + .5) / count).astimezone(monitor.UTC).strftime("%Y-%m-%dT%H:%M:%S.000"),
-                status="Analyzed", cvss=5.0 + (i % 50) / 10,
+                status="Analyzed", cvss=5.0 + (i % 50) / 10, vector=VECTORS[i % len(VECTORS)], cwes=[],
                 poc=[f"https://example.org/advisories/{number}"] if i < (18 if not age else 5 + step // 9 + step % 4) else [],
                 url="https://nvd.nist.gov/vuln/detail/" + cve(number))
         if not age:
@@ -58,6 +60,7 @@ def seed_feed(path, now):
                 for key, _, poc, _ in group:
                     rows[key] = dict(description="An unauthenticated attacker can execute code through a crafted request.",
                                      published="2026-05-04T10:00:00.000", status="Analyzed", cvss=9.8,
+                                     vector=VECTORS[0], cwes=["CWE-78"],
                                      poc=["https://example.org/exploits/" + key] if poc else [],
                                      url="https://nvd.nist.gov/vuln/detail/" + key)
         assert monitor.sync(path, "nvd", lambda *_: rows, now=at)

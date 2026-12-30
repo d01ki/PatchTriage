@@ -1,4 +1,7 @@
 """Feed projections and scheduled local collection."""
+import csv
+import gzip
+import io
 import json
 import logging
 import os
@@ -6,40 +9,119 @@ import re
 import time
 from datetime import datetime, timedelta
 
-from .monitor import UTC, JST, db, sync, kev, nvd, nvd_window, get, CVE, name_key
+from .monitor import (UTC, JST, FIRST_SYNC_DAYS, db, sync, store, current, succeeded, kev, nvd,
+                      nvd_window, get, CVE, name_key)
 
 log = logging.getLogger(__name__)
 HISTORY_DAYS = 90
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+EPSS_BULK = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
+EPSS_API = "https://api.first.org/data/v1/epss"
+MANUAL_PAUSE = 60
+_requested = set()
 
 
 def nvd_with_history(path):
-    """Regular NVD synchronization plus one backfill for the 90-day chart.
+    """NVD synchronization that saves as it goes.
 
-    The first incremental window only holds recently modified records. Older
-    publication dates are requested once; until that succeeds the earlier days
-    stay marked as not collected instead of appearing as zero.
+    The first run is split into slices, newest first. Each slice is committed
+    on its own, so results appear within the first minutes and a restart
+    continues at the next slice. The success time, which later runs continue
+    from, is set only when every slice of the first 30 days is stored.
+
+    Older publication dates for the 90-day chart follow once. Until they are
+    stored those days stay marked as not collected instead of appearing as zero.
     """
-    def load(fetch, since, now):
-        rows = nvd(fetch, since, now)
+    def plan(field, start, end, days):
         with db(path) as c:
+            while end > start:
+                begin = max(start, end - timedelta(days=days))
+                c.execute("INSERT OR IGNORE INTO slices(source,field,since,until) VALUES('nvd',?,?,?)",
+                          (field, begin.isoformat(), end.isoformat()))
+                end = begin
+
+    def slices(field, done=0):
+        with db(path) as c:
+            return [(datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in c.execute(
+                "SELECT since,until FROM slices WHERE source='nvd' AND field=? AND done=? "
+                "ORDER BY until DESC", (field, done))]
+
+    def progress():
+        with db(path) as c:
+            c.execute("UPDATE schedule SET (done,total)=(SELECT coalesce(sum(done),0),count(*) "
+                      "FROM slices WHERE source='nvd') WHERE source='nvd'")
+
+    def collect(fetch, field, stamp):
+        for start, end in slices(field):
+            rows = nvd_window(fetch, field, start, end)
+            with db(path) as c:
+                c.execute("BEGIN IMMEDIATE")
+                store(c, "nvd", rows, stamp, current(c, "nvd"))
+                c.execute("UPDATE slices SET done=1 WHERE source='nvd' AND field=? AND since=?",
+                          (field, start.isoformat()))
+            progress()
+            pause(fetch)
+
+    def pause(fetch):
+        if getattr(fetch, "rate_limited", False):
+            time.sleep(.7 if os.getenv("NVD_API_KEY") else 6.2)
+
+    def load(fetch, since, now):
+        if since is None and not slices("lastMod") and not slices("lastMod", 1):
+            plan("lastMod", now - timedelta(days=FIRST_SYNC_DAYS), now, 3)
+        first = slices("lastMod") + slices("lastMod", 1)
+        if since is None:
+            # Both plans up front, so the progress total does not jump.
+            anchor = max(end for _, end in first)
+            plan("pub", anchor - timedelta(days=HISTORY_DAYS),
+                 anchor - timedelta(days=FIRST_SYNC_DAYS), 10)
+            progress()
+            collect(fetch, "lastMod", anchor.isoformat())
+            # Anything modified while the slices ran, or while PatchTriage was off.
+            rows = nvd(fetch, anchor, now) if now > anchor else {}
+        else:
+            rows = nvd(fetch, since, now)
+        stamp = now.isoformat()
+        with db(path) as c:
+            c.execute("BEGIN IMMEDIATE")
+            store(c, "nvd", rows, stamp, current(c, "nvd"))
+            total = c.execute("SELECT count(*) FROM evidence WHERE source='nvd' AND current=1").fetchone()[0]
+            succeeded(c, "nvd", stamp, len(rows) if since else total)
             done = c.execute("SELECT 1 FROM coverage WHERE source='nvd'").fetchone()
-        if not done:
-            start = now - timedelta(days=HISTORY_DAYS)
-            try:
-                if getattr(fetch, "rate_limited", False):
-                    time.sleep(6.2)
-                history = nvd_window(fetch, "pub", start, now)
-            except Exception as exc:
-                # The current window is valid on its own. Retry at the next interval.
-                response = getattr(exc, "response", None)
-                log.warning("NVD history backfill failed: %s", type(exc).__name__ if response is None
-                            else f"HTTP {response.status_code}")
-            else:
-                rows = {**history, **rows}
-                load.covers = start
-        return rows
+        if done:
+            return None
+        if not slices("pub") and not slices("pub", 1):
+            # A database from before slices existed.
+            plan("pub", now - timedelta(days=HISTORY_DAYS), now, 10)
+        try:
+            pause(fetch)
+            collect(fetch, "pub", stamp)
+        except Exception as exc:
+            # The current window is valid on its own. Retry at the next interval.
+            response = getattr(exc, "response", None)
+            log.warning("NVD history backfill failed: %s", type(exc).__name__ if response is None
+                        else f"HTTP {response.status_code}")
+        else:
+            with db(path) as c:
+                c.execute("INSERT OR REPLACE INTO coverage VALUES('nvd',?)",
+                          (min(start for start, _ in slices("pub", 1)).isoformat(),))
+        return None
     return load
+
+
+def epss_bulk(fetch, wanted):
+    """Every published score in one download of about 2 MB, filtered to known CVEs."""
+    raw = fetch(EPSS_BULK, limit=32 * 1024 * 1024, timeout=60)
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as packed:
+        text = packed.read(256 * 1024 * 1024 + 1)
+    if len(text) > 256 * 1024 * 1024:
+        raise ValueError("response too large")
+    lines = io.StringIO(text.decode("utf-8"))
+    day = re.search(r"score_date:(\d{4}-\d{2}-\d{2})", lines.readline())
+    if not day:
+        raise ValueError("missing score date")
+    return {row["cve"]: dict(score=float(row["epss"]), date=day[1], url=EPSS_API)
+            for row in csv.DictReader(lines) if row["cve"] in wanted}
 
 
 def epss(path):
@@ -47,12 +129,15 @@ def epss(path):
         with db(path) as c:
             keys = [r[0] for r in c.execute("SELECT DISTINCT cve FROM evidence WHERE current=1 "
                     "AND source IN ('kev','nvd') ORDER BY cve")]
-        url = "https://api.first.org/data/v1/epss"
+        try:
+            return epss_bulk(fetch, set(keys))
+        except Exception as exc:
+            log.warning("EPSS bulk file unavailable (%s), using the query API", type(exc).__name__)
         result = {}
         for i in range(0, len(keys), 50):
-            data = fetch(url, params={"cve": ",".join(keys[i:i+50])})
+            data = fetch(EPSS_API, params={"cve": ",".join(keys[i:i+50])})
             for item in data["data"]:
-                result[item["cve"]] = dict(score=float(item["epss"]), date=item["date"], url=url)
+                result[item["cve"]] = dict(score=float(item["epss"]), date=item["date"], url=EPSS_API)
             time.sleep(.25)
         return result
     return load
@@ -66,7 +151,7 @@ def paid_search(path):
     def load(fetch, since, now):
         from decimal import Decimal
         from .pricing import rate
-        limit = min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT", "20"))))
+        limit = min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT") or "20")))
         charge = rate("X_POST_USD") * limit
         cap = rate("X_DAILY_USD")
         day = now.astimezone(UTC).date().isoformat()
@@ -86,8 +171,8 @@ def paid_search(path):
 def social(fetch, since, now, limit=None):
     posts = {}
     url = "https://api.x.com/2/tweets/search/recent"
-    limit = limit or min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT", "20"))))
-    query = os.getenv("PATCHTRIAGE_X_QUERY", '"CVE" -is:retweet')
+    limit = limit or min(100, max(10, int(os.getenv("PATCHTRIAGE_X_LIMIT") or "20")))
+    query = os.getenv("PATCHTRIAGE_X_QUERY") or '"CVE" -is:retweet'
     data = fetch(url, headers={"Authorization": "Bearer " + os.environ["X_BEARER_TOKEN"]},
                  params={"query":query, "max_results":limit, "tweet.fields":"created_at",
                          "start_time":(now-timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")})
@@ -173,9 +258,13 @@ def overview(path, now=None, query="", source="", page=0):
     day = now.astimezone(JST).date()
     with db(path) as c:
         runs = {r["source"]:dict(r) for r in c.execute("SELECT * FROM runs")}
+        schedule = {r["source"]:dict(r) for r in c.execute("SELECT * FROM schedule")}
         for name,(seconds,_) in sources(path).items():
+            plan = schedule.get(name,{})
             r = runs.setdefault(name,dict(source=name,state="pending"))
             r["interval_minutes"] = seconds // 60
+            r["next"] = plan.get("next")
+            r["progress"] = [plan["done"],plan["total"]] if plan.get("running") else None
             r["stale"] = not r.get("success") or (
                 now-datetime.fromisoformat(r["success"])).total_seconds() > seconds*2
         success = runs["kev"].get("success")
@@ -222,10 +311,31 @@ def retry_seconds(headers, now):
     return retry
 
 
+def request_sync(path, name, now=None):
+    """Bring one collector forward. X is excluded because each query costs money."""
+    if name == "x" or name not in sources(path):
+        raise ValueError("unsupported source")
+    with db(path) as c:
+        plan = c.execute("SELECT running FROM schedule WHERE source=?", (name,)).fetchone()
+        last = c.execute("SELECT attempt FROM runs WHERE source=?", (name,)).fetchone()
+    if plan and plan[0]:
+        return "running"
+    if last and ((now or datetime.now(UTC)) - datetime.fromisoformat(last[0])).total_seconds() < MANUAL_PAUSE:
+        return "recent"
+    _requested.add(name)
+    return "queued"
+
+
 def worker(path, stop, changed, fetch=get):
     """Keep slow providers off the KEV timer. One active request chain per source."""
     import threading
     active, due, failures = {}, {}, {}
+
+    def plan(name, running, when=None):
+        with db(path) as c:
+            c.execute("INSERT INTO schedule(source,running,next) VALUES(?,?,?) ON CONFLICT(source) "
+                      "DO UPDATE SET running=excluded.running,next=excluded.next,done=0,total=0",
+                      (name, running, when and datetime.fromtimestamp(when, UTC).isoformat()))
 
     def run(name, interval, loader):
         retry = 0
@@ -239,6 +349,9 @@ def worker(path, stop, changed, fetch=get):
                     retry = retry_seconds(response.headers, time.time())
                 raise
         request.rate_limited = True
+        with db(path) as c:
+            first = not c.execute("SELECT 1 FROM runs WHERE source=? AND success IS NOT NULL",
+                                  (name,)).fetchone()
         ok = sync(path, name, loader, request)
         failures[name] = 0 if ok else min(failures.get(name,0)+1, 9)
         delay = interval if ok else max(retry,min(interval,60*2**failures[name]))
@@ -248,14 +361,24 @@ def worker(path, stop, changed, fetch=get):
             morning = now.replace(hour=8,minute=0,second=0,microsecond=0)
             if morning>now:
                 due[name] = min(due[name], morning.timestamp())
+        if name=="nvd" and ok and first:
+            # EPSS ran against KEV alone. Score the CVEs that just arrived.
+            due["epss"] = 0
+        plan(name, 0, due[name])
 
-    # Respect the NVD interval across GUI restarts. KEV always refreshes on boot.
+    # Respect every interval across GUI restarts. KEV always refreshes on boot.
     with db(path) as c:
+        c.execute("DELETE FROM schedule")
+        c.execute("DELETE FROM evidence WHERE source='epss' AND current=0")
+        # Keep the newest id: SQLite would reuse it, below the workspaces' cursors.
+        c.execute("DELETE FROM changes WHERE source='epss' AND id<(SELECT max(id) FROM changes)")
         for row in c.execute("SELECT source,success,count FROM runs WHERE success IS NOT NULL"):
             if row[0] in ("epss", "cve", "exploitdb") and not row[2]:
                 continue
             if row[0]!="kev" and row[0] in sources(path):
                 due[row[0]]=datetime.fromisoformat(row[1]).timestamp()+sources(path)[row[0]][0]
+    for name, when in due.items():
+        plan(name, 0, when)
     while not stop.is_set():
         for name,(interval,loader) in sources(path).items():
             if name in ("epss", "cve", "exploitdb") and name not in due:
@@ -264,8 +387,13 @@ def worker(path, stop, changed, fetch=get):
                         continue
             if name in active and active[name].is_alive():
                 continue
-            if time.time() >= due.get(name,0):
+            if name in _requested or time.time() >= due.get(name,0):
+                _requested.discard(name)
+                plan(name, 1)
                 active[name] = threading.Thread(target=run,args=(name,interval,loader),daemon=True)
                 active[name].start()
         changed()
-        stop.wait(10)
+        # At least one second, because a requested source may not be able to start yet.
+        for _ in range(10):
+            if stop.wait(1) or _requested:
+                break

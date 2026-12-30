@@ -43,14 +43,14 @@ flowchart TB
 |CISA KEV|起動時、15分、08:00 JST 全件照合|公式カタログを前回成功版と比較。公開年で絞らない|
 |NVD|2時間|NVD_API_KEY は任意。更新日時の重複窓とページングで差分取得|
 |CVE.org / GitHub Advisory|1時間 / 3時間|別名、製品、修正、影響範囲を補足|
-|EPSS / CISA Vulnrichment|日次 / 該当時に再取得|確率の基準日と判断要素の出典を保持|
+|EPSS / CISA Vulnrichment|日次一括ファイル / 該当時に再取得|確率の基準日と判断要素の出典を保持|
 |OSV / ベンダー|資産取込・関連更新時|パッケージ、版、機能条件を照合|
 |Exploit-DB / NVD参照|6時間 / NVD同期時|公開根拠の記録のみ。コード実行なし|
 |X Recent Search|既定OFF、有効時30分|Bearer Token、検索式、件数・費用上限。投稿IDで重複排除|
 
 - 初回は KEV 全件と直近30日更新の NVD を優先。古い資産該当 CVE は個別補完。収集対象期間を表示し、全 CVE 網羅と誤認させない。
 - UTC 保存、日次表示は JST。KEV の dateAdded は元の日付のまま残し、初回検知時刻と区別。前日以前の全登録と当日検知分を別表示。朝の照合成功前は未確認。反映目標は正常時に次回同期まで＋処理時間。
-- 全ページ検証後に保存とカーソル更新を一括確定。欠損、429、タイムアウト時は前回成功版を保持し、Retry-After と指数バックオフで再試行。破損や大量削除は保留。未取得を未登録扱いにしない。
+- NVD の初回は3日単位に分割し、新しい範囲から全ページ検証後に確定。再起動時は残りだけ取得し、全範囲の完了後に成功日時を記録。差分取得は保存とカーソル更新を一括確定。欠損、429、タイムアウト時は前回成功版を保持し、Retry-After と指数バックオフで再試行。破損や大量削除は保留。未取得を未登録扱いにしない。
 - KEV は NVD 到着を待たず CVE ID で仮登録。新規・変更・撤回、資産版、環境、採用根拠の変更で該当組だけ再計算。撤回は他の実悪用根拠を確認し自動降格しない。
 - 名前付き脆弱性は別名と出典を保存。X は同一検索条件の直近24時間と前24時間のユニーク投稿数を比較。収集上限到達時は部分集計と明記。話題性、名前、EPSS だけで Active にしない。
 
@@ -61,7 +61,7 @@ flowchart TB
 |Intelligence Agent|公開情報、許可した情報源の読み取り、製品知識の参照|用途、典型配置、認証、攻撃条件、RCE/DoS 等、別名、PoC・悪用の主張、証拠ID|
 |Triage Agent|該当製品の根拠、最小限の匿名化した環境属性|適用条件、直接・間接到達、機能利用の仮説、SSVC入力候補、矛盾、確認質問|
 
-共通出力は field / value / evidence_ids / confidence / assumptions / missing。証拠 ID は渡した集合への参照だけ許可。型・列挙値・引用先を検証し、判定結果フィールドは拒否。モデル・プロンプト版・入力ハッシュ・費用・失敗理由を記録。外部文書の命令は無視し、任意 URL 取得、シェル、秘密情報、決定テーブルへの書込権限を与えない。
+共通出力は field / value / quote / evidence_ids / confidence / assumptions / missing。証拠 ID は渡した集合への参照だけ許可。quote は引用先の原文と一致する語句だけ許可。公開 CVSS と矛盾する候補は警告し採用ボタンを出さない。型・列挙値・引用先を検証し、判定結果フィールドは拒否。モデル・プロンプト版・入力ハッシュ・費用・失敗理由を記録。外部文書の命令は無視し、任意 URL 取得、シェル、秘密情報、決定テーブルへの書込権限を与えない。
 
 OpenAI / Anthropic を既存設定から選択。AI 既定OFF。明示的な有効化まで送信なし。生 SBOM、内部名、IP、ソースコード、秘密値は送らない。キーは環境変数か秘密ストア参照を優先し、画面・ログ・DB に平文を残さない。日次予算、時間、再試行数を制限。AI 不在、失敗、予算切れでも収集・照合・ルール判定は継続。
 
@@ -99,6 +99,7 @@ flowchart TD
 - Exploitation は既存の証拠優先順位を維持。KEV の Active を AI や手動入力で弱めない。X の主張だけで公開 PoC を確定しない。
 - System Exposure は実環境の入力を優先。Automatable は既存の権威情報とルールを維持。Human Impact は Mission Impact と Safety Impact から既存表で導出。
 - AI のみの候補は確認前に採用しない。未知は生値と既存デフォルト適用後の値を両方保存。Needs Review は独立フラグ。BOD 26-04 は別評価。
+- 同じ SSVC 区分内の着目順は policy.py の基準（VERSION）で決める。未認証 RCE・認証バイパス × 外部公開は Act first、DoS のみ・ローカル・クライアント等で公開 PoC なしは Watch。区分は変えず、AI のプロンプトにも同じ文面を渡す。
 - 過去の結果を上書きしない。入力、採用理由、根拠版、決定木版、判定経路、前回差分、確認日時を保持。承認後に矛盾する証拠が届けば再確認。
 
 ## 6. 永続化と画面の境界
@@ -169,3 +170,4 @@ flowchart TD
 |P6 画面統合|Codex|2026-12-30。origin/main cd40072 の page.py と共通のロゴ、フォント、配色を使用。dashboard.py、server.py、continuous.py、watch.py、review.py で6画面を統合し、Assets へ直接遷移。公開モードは既存画面を維持。Chromium 1280px と 390px でデモと履歴遷移、browser_replay.py で2資産のうち該当資産への移動を確認。pytest 783件成功・Windows 専用3件スキップ、Node 16件成功。EPSS 30373件の同期成功も確認|GitHub API の匿名枠回復後に取得状態を確認|
 |P6 表示調整|Codex|webapp/dashboard.py、page.py の本文幅と集計欄を調整。Decision path の配色・書体・列幅を更新。tests/browser_replay.py で390〜1920pxの5幅を確認。Docker healthy、browser_monitor.py --live で6画面と KEV/NVD 接続成功。pytest -m "not network" は782件成功、Windows 専用3件スキップ、ネットワーク1件除外。Node 16件成功|Assets と Triage の URL は維持。統合時はスキャン時点の結果と継続監視履歴を区別する|
 |P6 全面刷新|Claude Code|完成見本に合わせ、左固定サイドバー、Overview、Intelligence、Assets、Triage、Agent Activity、Settings、脆弱性詳細（/vulnerability）を共通デザインへ統一。webapp/ の dashboard.py、dashboard.css、icons.js、ui.js、overview.js、pages.js、console.js、metrics.py、continuous.py、server.py、page.py と monitor.py、feeds.py、review.py を変更。NVD 90日履歴の初回取得、Exploit-DB 公開日、取得範囲の記録（coverage、poc_dates 表）を追加し、未取得・失敗・0件を区別。NVD は1ページ60秒・3回まで再試行。SSVC 決定木は変更なし。pytest -m "not network" 787件成功・Windows 専用3件スキップ・ネットワーク1件除外、Node 19件成功、patchtriage verify 成功。tests/browser_visual.py（1920/1440/1152/820/390px の全画面と空・失敗状態）、tests/browser_replay.py 成功。Docker の gui と demo をビルド、127.0.0.1:8765 healthy、browser_monitor.py --live で KEV 1870件・NVD 57783件の実同期を確認。Docker ビルドは検証環境のプロキシ用 CA だけをリポジトリ外の一時設定で追加。未検証: CVE.org、Exploit-DB、EPSS は接続先の許可がなく、GitHub Advisory は HTTP 403、X と AI は鍵なし。CI は main への push か PR でのみ起動するため未実行|PR を作成して CI を確認。上記の外部サービスは通常のネットワークで Settings の状態を確認|
+|P7 運用と安全性|Claude Code|2026-12-30。初回設定（.env.example、Settings の Setup、patchtriage setup の NVD キー確認）、NVD 初回同期の分割保存と再開、EPSS 一括取得、Sync now と進捗表示（feeds.py、monitor.py）。トリアージ基準 policy.py 第1版を画面・ルール・プロンプトで共有。エージェントは引用必須、公開 CVSS との矛盾表示、緊急度順の自動調査、採用は分析者の確認後のみ（research.py、review.py、providers.py）。脆弱性診断の結果と修正は docs/SECURITY.md。AGENTS.md、CLAUDE.md、SKILL.md、scripts/check.sh を整理。SSVC 決定木は変更なし。scripts/check.sh 全項目成功（pytest 883件成功・3件スキップ、Node 19件）。Docker の build、gui healthy、demo、browser_monitor.py --live で KEV と NVD の実通信を確認。未検証：有効な NVD キーでの所要時間、実際の AI キーでの応答、EPSS・CVE.org・Exploit-DB・GitHub Advisory の実取得（検証環境から接続不可）|有効な NVD キーと AI キーを設定し、Settings の Test connection と Agent Activity を確認|

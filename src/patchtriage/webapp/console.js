@@ -16,7 +16,8 @@ const navigate=name=>visit(routes[name])
 function openAsset(id){navigate('Assets');selectTarget(id)}
 
 const reachOrder=['reachable','possible','unknown','unreachable']
-const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||b.kev-a.kev||b.poc-a.poc||
+const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||
+ focusOrder.indexOf(a.policy?.focus)-focusOrder.indexOf(b.policy?.focus)||b.kev-a.kev||b.poc-a.poc||
  reachOrder.indexOf(a.reach)-reachOrder.indexOf(b.reach)||(a.cve<b.cve?1:a.cve>b.cve?-1:0)
 const findings=data=>data.decisions.filter(r=>r.latest).sort(byPriority)
 
@@ -76,6 +77,7 @@ function showRoute(){
  refresh()
 }
 function render(data){
+ syncing=Object.values(data.runs).some(r=>r.progress)
  sidebar(data)
  if(current==='Assets')return
  root.replaceChildren();rendered=current
@@ -126,4 +128,9 @@ async function refresh(){
 window.monitorRoute=showRoute
 window.addEventListener('popstate',showRoute)
 showRoute()
-setInterval(()=>{if(current==='Overview'&&!document.hidden&&!root.matches(':focus-within'))refresh()},60000)
+// Every minute, and every ten seconds while a synchronization fills the page.
+let ticks=0,syncing=false
+setInterval(()=>{
+ if((++ticks%6&&!syncing)||!['Overview','Settings'].includes(current)||document.hidden||root.matches(':focus-within'))return
+ refresh()
+},10000)

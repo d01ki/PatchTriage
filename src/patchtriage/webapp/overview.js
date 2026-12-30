@@ -5,6 +5,7 @@ const ranges=[[1,'Last 24 hours'],[7,'Last 7 days'],[30,'Last 30 days'],[90,'Las
 // "Not collected", "failed" and "zero" are different answers.
 function feedState(run,disabled){
  if(disabled)return {text:'Collector off'}
+ if(run?.progress&&!run.success)return {text:'Syncing'+share(run.progress)}
  if(!run||!run.success)return run&&run.state!=='pending'&&run.state?{text:'Sync failed',bad:true}:{text:'Not synced yet'}
  if(run.state!=='ok')return {text:'Sync failed · cached',bad:true}
  return run.stale?{text:'Out of date',bad:true}:{text:''}
@@ -53,7 +54,7 @@ function activity(parent,data){
  const missing=series[0].values.filter(v=>v==null).length
  if(missing===chartDays){
   const state=feedState(data.runs.nvd)
-  emptyState(box,state.bad?'offline':'inbox',state.bad?'NVD synchronization failed':'Waiting for the first NVD synchronization',
+  emptyState(box,state.bad?'offline':'inbox',state.bad?'NVD synchronization failed':data.runs.nvd?.progress?'First NVD synchronization in progress':'Waiting for the first NVD synchronization',
    'The chart appears after the first successful collection.',[['Check collectors',()=>navigate('Settings')]])
   return
  }
@@ -103,12 +104,13 @@ function findingTable(parent,rows,wide=false){
  const columns=['Vulnerability','Product',...(wide?['Asset']:[]),'Evidence','Reachability','SSVC decision',...(wide?['Status']:[])]
  table(parent,columns,rows,(row,cells)=>{
   const next=()=>cells.shift()
-  idButton(next(),row.cve,()=>openFinding(row))
+  const id=next();idButton(id,row.cve,()=>openFinding(row))
+  if(wide&&row.policy&&row.policy.class!=='unknown')el(id,'small',row.policy.class_label,'class-name')
   const product=next();el(product,'span',row.package);if(wide)el(product,'span',row.version,'quiet')
   if(wide)el(next(),'span',row.target)
   evidence(next(),row)
   dotLabel(next(),...reaches[row.reach])
-  decisionBadge(next(),row.decision)
+  const decision=next();decisionBadge(decision,row.decision);focusBadge(decision,row.policy)
   if(wide)row.review?badge(next(),'Needs review','orange'):el(next(),'span','Confirmed','quiet')
  },openFinding).className='findings'
 }
@@ -117,6 +119,7 @@ function overview(data,latest){
  el(tools,'i',null,'divider')
  select(tools,ranges,'Date range',range,v=>{range=Number(v);render(data)},'calendar')
  button(tools,'Run triage',runTriage,{symbol:'play',kind:'primary run'})
+ firstSync(data)
  sectionTitle(root,'Threat intelligence','Global')
  metrics(data)
  const charts=el(root,'div',null,'charts')

@@ -18,6 +18,14 @@ from ..models import (Asset, Package, RawFinding, Severity,
 from ..plan import compare_versions
 
 
+def read_document(path: Path | str) -> Any:
+    """Parse an untrusted JSON file. Extreme nesting is a bad file, not a crash."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except RecursionError:
+        raise ValueError("the JSON document is nested too deeply") from None
+
+
 def _prefer_cve(primary: str, aliases: list[str]) -> tuple[str, list[str]]:
     """Canonicalize on a CVE id when one exists among id+aliases."""
     ids = [primary, *aliases]
@@ -562,7 +570,7 @@ def load_file_with_metadata(path: str | Path, fmt: str | None = None,
     own, so they are resolved online via OSV.dev — no local scanner needed,
     just network access. See ingest/sbom.py.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = read_document(path)
 
     from .sbom import is_sbom
     sbom_kind = None if fmt in PARSERS else (fmt if fmt in ("cyclonedx", "spdx")
@@ -618,7 +626,7 @@ def load_file(path: str | Path, fmt: str | None = None,
     # Preserve the established SBOM dispatch hook and fail closed on incomplete
     # OSV coverage. Metadata-aware callers can opt into partial results through
     # load_file_with_metadata and inspect ``coverage["complete"]``.
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = read_document(path)
     from .sbom import is_sbom
     sbom_kind = None if fmt in PARSERS else (fmt if fmt in ("cyclonedx", "spdx")
                                              else is_sbom(data))

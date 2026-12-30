@@ -1,12 +1,12 @@
 // Intelligence, Triage, vulnerability detail, Agent Activity and Settings.
 const filters={q:'',source:'',page:0}
-const triageFilter={decision:'',review:'',q:'',page:0}
+const triageFilter={decision:'',review:'',focus:'',q:'',page:0}
 const PAGE_SIZE=25
 const sourceNames={kev:'CISA KEV',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB',github:'GitHub Advisory',epss:'FIRST EPSS',x:'X'}
 const title=s=>s.charAt(0).toUpperCase()+s.slice(1)
 
 function openTriage(next){
- Object.assign(triageFilter,{decision:'',review:'',q:'',page:0},next)
+ Object.assign(triageFilter,{decision:'',review:'',focus:'',q:'',page:0},next)
  navigate('Triage')
 }
 const openFinding=row=>visit('/vulnerability?cve='+encodeURIComponent(row.cve)+'&finding='+encodeURIComponent(row.id))
@@ -22,6 +22,7 @@ function runTriage(){
 /* Intelligence ------------------------------------------------------------ */
 function intelligence(data){
  pageHeader('Intelligence',data)
+ firstSync(data)
  const kev=data.runs.kev,strip=el(root,'div',null,'stats')
  const stat=(label,value,note)=>{const s=el(strip,'div',null,'stat');el(s,'span',label);el(s,'strong',fmt(value),'num');if(note)el(s,'small',note)}
  stat('Collected CVEs',data.collected)
@@ -88,13 +89,15 @@ function triage(data,latest){
  input.onchange=()=>update({q:input.value.trim()})
  select(form,[['','All decisions'],...priorities.map(p=>[p,p])],'Decision',triageFilter.decision,v=>update({decision:v}))
  select(form,[['','All review states'],['review','Needs review'],['confirmed','Confirmed']],'Review status',triageFilter.review,v=>update({review:v}))
+ select(form,[['','All focus levels'],['first','Act first'],['normal','Standard'],['watch','Watch']],'Focus',triageFilter.focus,v=>update({focus:v}))
  const q=triageFilter.q.toLowerCase()
  const rows=latest.filter(r=>(!triageFilter.decision||r.decision===triageFilter.decision)&&
   (!triageFilter.review||r.review===(triageFilter.review==='review'))&&
+  (!triageFilter.focus||r.policy?.focus===triageFilter.focus)&&
   (!q||[r.cve,r.package,r.target].some(v=>v.toLowerCase().includes(q))))
  el(form,'span',plural(rows.length,'finding'),'count num')
  if(!rows.length){
-  emptyState(box,'inbox','No matching findings','Change or clear the filters.',[['Clear filters',()=>update({decision:'',review:'',q:''})]])
+  emptyState(box,'inbox','No matching findings','Change or clear the filters.',[['Clear filters',()=>update({decision:'',review:'',focus:'',q:''})]])
   return
  }
  findingTable(box,rows.slice(triageFilter.page*PAGE_SIZE,(triageFilter.page+1)*PAGE_SIZE),true)
@@ -117,7 +120,7 @@ function vulnerability(data){
  if(f.nvd?.poc?.length||f.exploitdb?.poc?.length||row?.poc)badge(signals,'PoC','blue')
  if(f.nvd?.cvss!=null)badge(signals,'CVSS '+f.nvd.cvss.toFixed(1))
  if(f.epss)badge(signals,'EPSS '+(100*f.epss.score).toFixed(1)+'%')
- if(row)decisionBadge(signals,row.decision)
+ if(row){decisionBadge(signals,row.decision);focusBadge(signals,row.policy)}
  const tools=el(head,'div',null,'tools');button(tools,'Refresh',refresh,{symbol:'refresh'})
  if(!known&&!row){
   emptyState(panel(root),'search','No record of '+data.cve,'It is not in the collected intelligence or in any monitored asset.',[['Back to Intelligence',()=>navigate('Intelligence')]])
@@ -147,6 +150,11 @@ function why(parent,row){
   const dd=el(list,'dd');el(dd,'strong',p.label);el(dd,'span',p.source)
   for(const note of p.evidence)el(dd,'small',note)
  }
+ if(row.policy){
+  el(list,'dt','Focus');const dd=el(list,'dd');el(dd,'strong',row.policy.focus_label);el(dd,'span',row.policy.reason)
+  el(dd,'small','Vulnerability class: '+row.policy.class_label+'. '+row.policy.evidence.join('. ')+'.')
+  el(dd,'small','Orders findings with the same decision (criteria version '+row.policy.version+').')
+ }
  if(row.withdrawn)el(box,'p','This CVE is no longer in the KEV catalog. The earlier Active assessment is held until an analyst confirms it.','notice')
 }
 function affected(parent,rows,selected){
@@ -159,20 +167,33 @@ function affected(parent,rows,selected){
  }
  button(box,'Open in Assets',()=>openAsset(selected.target_id),{trailing:'arrow',kind:'link'})
 }
+let adopt=null
+function suggestion(parent,s,row){
+ const box=el(parent,'div',null,'note'),effect=s.field==='automatable'&&row.outcomes?.[s.value]
+ el(box,'strong',(pointNames[s.field]||s.field)+': '+title(s.value));badge(box,'Suggestion')
+ el(box,'p',s.reason+(effect?' Confirming it '+(effect===row.decision?'keeps '+effect:'changes '+row.decision+' to '+effect)+'.':''))
+ button(box,'Use in review',()=>adopt('auto',s.value,s.source+': '+s.reason),{kind:'small'})
+}
 function review(parent,row){
  const box=panel(parent,'Review',{scope:row.review?'Needs review':'Confirmed'})
  if(row.missing.length)el(box,'p','Unconfirmed inputs: '+row.missing.map(k=>(pointNames[k]||k).toLowerCase()).join(', ')+'. Conservative defaults apply until then.','notice')
  if(row.evidence)el(box,'p','Recorded '+stamp(row.reviewed_at)+': '+row.evidence)
- const form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''}
+ const offers=el(box,'div'),form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''},controls={}
  const field=(label,key,options)=>{
   const wrap=el(form,'div',null,'field');el(wrap,'span',label)
-  select(wrap,options,label,values[key],v=>{values[key]=v})
+  controls[key]=select(wrap,options,label,values[key],v=>{values[key]=v})
  }
  field('Reachability','reach',Object.entries(reaches).map(([k,[label]])=>[k,label]))
  field('Code path','code',[['unknown','Unknown'],['called','Function called'],['not_called','No call observed']])
- field('Automatable','auto',[['','Keep current value'],['yes','Yes'],['no','No']])
+ field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
  const wrap=el(form,'label',null,'field');el(wrap,'span','Evidence')
  const input=el(wrap,'input');input.placeholder='Trace, configuration or ticket (required)';input.required=true;input.maxLength=500
+ // Suggestions only fill the form. The analyst checks, edits and confirms.
+ adopt=(key,value,text)=>{
+  values[key]=controls[key].value=value;input.value=text.slice(0,500);input.focus()
+  notify('Filled in below. Check the evidence, then confirm.')
+ }
+ for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
  const save=button(form,'Confirm and reassess',null,{kind:'primary'});save.type='submit';save.onclick=null
  const problem=el(form,'p',null,'form-error');problem.setAttribute('role','alert')
  el(box,'p','Can external input reach the affected function? A WAF alone is not sufficient evidence. System exposure is edited in Assets.','quiet')
@@ -219,17 +240,25 @@ function agentCard(parent,data,row){
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
    if(!r.notes.length)el(out,'p','No valid suggestion. Check the budget and Agent Activity.','quiet')
-   for(const n of r.notes)note(out,n)
+   for(const n of r.notes)note(out,n,row)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
+ for(const n of data.notes||[])note(out,n,row)
  run('Research product',{})
  if(row)run('Suggest assessment',{id:row.id})
 }
-function note(parent,n){
+function note(parent,n,row){
  const box=el(parent,'div',null,'note')
  el(box,'strong',n.field.replaceAll('_',' ')+': '+n.value);badge(box,n.confidence+' confidence')
- el(box,'p','Assumptions: '+n.assumptions);el(box,'p','Missing: '+n.missing)
+ if(n.conflict)el(box,'p',n.conflict,'notice')
+ if(n.quote)el(box,'blockquote',n.quote)
+ if(n.assumptions)el(box,'p','Assumptions: '+n.assumptions)
+ if(n.missing)el(box,'p','To check: '+n.missing)
  el(box,'small','Evidence: '+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', '))
+ if(!row||n.conflict)return
+ const key={automatable:'auto',reachability:'reach'}[n.field]
+ if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,'AI suggestion, "'+n.quote+'" ('+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', ')+'). To check: '+n.missing),{kind:'small'})
+ if(n.field==='system_exposure')button(box,'Set in Assets',()=>openAsset(row.target_id),{kind:'small'})
 }
 
 /* Agent Activity ------------------------------------------------------------ */
@@ -255,33 +284,70 @@ function settings(data){
  pageHeader('Settings',data)
  const box=panel(root,'Collectors',{scope:'Public sources',cls:'list'}),s=data.settings
  const order=Object.keys(sourceNames),runs=Object.values(data.runs).sort((a,b)=>order.indexOf(a.source)-order.indexOf(b.source))
- table(box,['Source','Status','Interval','Records in last run','Last success',''],runs,(r,[name,state,interval,count,last,test])=>{
+ table(box,['Source','Status','Interval','Records in last run','Last success','Next',''],runs,(r,[name,state,interval,count,last,next,actions])=>{
   el(name,'strong',sourceNames[r.source]||r.source)
-  const [text,color]=!r.interval_minutes?['Off','var(--grey)']:r.state==='pending'?['Not synced yet','var(--grey)']:
-   r.state!=='ok'?['Failed ('+r.state+')','var(--red)']:r.stale?['Out of date','var(--amber)']:['Up to date','var(--green)']
+  const [text,color]=!r.interval_minutes?['Off','var(--grey)']:r.progress?['Syncing'+share(r.progress),'var(--blue)']:r.state==='pending'?['Not synced yet','var(--grey)']:
+   r.state!=='ok'?[r.state==='KeyRejected'?'API key rejected':'Failed ('+r.state+')','var(--red)']:r.stale?['Out of date','var(--amber)']:['Up to date','var(--green)']
   dotLabel(state,text,color)
   const m=r.interval_minutes;el(interval,'span',!m?'—':m<60?m+' min':m%1440?m/60+' h':m/1440+' day')
   el(count,'span',r.success?fmt(r.count):'—','num');el(last,'span',stamp(r.success))
-  if(['kev','nvd'].includes(r.source)){
-   const b=button(test,'Test connection',async()=>{
-    b.disabled=true;out.textContent='Testing…'
-    try{out.textContent=(await send({action:'check',source:r.source})).ok?'Connected':'Invalid response'}
-    catch{out.textContent='Connection failed'}finally{b.disabled=false}
+  el(next,'span',r.progress?'Running':r.interval_minutes&&r.next?until(r.next):'—')
+  const label=sourceNames[r.source]||r.source,act=(text,run,reload)=>{
+   const b=button(actions,text,async()=>{
+    b.disabled=true;out.textContent='';try{out.textContent=await run();if(reload)setTimeout(refresh,2000)}catch{out.textContent='Failed'}finally{b.disabled=false;b.focus()}
    },{kind:'small'})
-   b.setAttribute('aria-label',r.source.toUpperCase()+' connection test')
-   const out=el(test,'span',null,'quiet');out.setAttribute('role','status')
+   b.setAttribute('aria-label',text+': '+label)
   }
+  if(r.interval_minutes&&r.source!=='x')act('Sync now',async()=>({queued:'Started',running:'Already running',recent:'Synced a moment ago'}[(await send({action:'sync',source:r.source})).status]),true)
+  if(['kev','nvd'].includes(r.source))act('Test connection',async()=>{const c=await send({action:'check',source:r.source});return c.detail||(c.ok?'Connected':'Invalid response')})
+  const out=el(actions,'span',null,'quiet');out.setAttribute('role','status')
  })
- if(!runs.some(r=>r.source==='x'))el(box,'p','X is off. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget to collect trends.','quiet')
+ el(box,'p','Collection runs in the background while PatchTriage is open. Pages read the local database only, so opening one never waits for a source. After a restart, KEV refreshes at once and the others only when their interval has passed.','quiet')
+ setupGuide(s)
+ const criteria=panel(root,'Triage criteria',{scope:'Version '+s.criteria.version}),rules=el(criteria,'dl',null,'facts')
+ el(criteria,'p','SSVC decides the priority. These criteria order findings that share a decision, and AI agents receive the same text.','quiet')
+ for(const [level,text] of s.criteria.rules){el(rules,'dt',level);el(rules,'dd',text)}
  const pair=el(root,'div',null,'pair')
  const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
  const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
- line('NVD API key',s.nvd?'Configured':'Not set','Optional. Raises the NVD request limit.')
- line('X',s.x?'On':'Off','The maximum query cost is reserved before each request.')
+ line('X',s.x?'On':'Off','Optional and paid. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget. The maximum query cost is reserved before each request.')
  line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser':'Nothing is sent to an AI provider.')
  const privacy=panel(pair,'Local workspace')
  el(privacy,'p','No sign-in. The console listens on this computer only, and browser data expires after 30 days of inactivity.')
  el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')
- el(privacy,'p','Settings come from environment variables. Restart the GUI after a change; secret values are never displayed.')
+ el(privacy,'p','Keys are never entered or shown in the browser. Only whether one is set is displayed.')
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
+}
+const setupKeys=[
+ {id:'nvd',name:'NVD API key',env:'NVD_API_KEY',tag:'Recommended · free',
+  why:'NVD allows 50 requests per 30 seconds with a key and 5 without. The first synchronization is several times faster.',
+  url:'https://nvd.nist.gov/developers/request-an-api-key',steps:'Enter your email on the NVD page, open the link you receive within 7 days, and copy the key.'},
+ {id:'github',name:'GitHub token',env:'GITHUB_TOKEN',tag:'Optional · free',
+  why:'Needed for private repositories. It also raises the GitHub request limit for imports.',
+  url:'https://github.com/settings/personal-access-tokens/new',steps:'Create a fine-grained token with read-only access to Contents and Metadata of the repositories you import.'},
+ {id:'agents',name:'AI agents',env:'PATCHTRIAGE_AGENTS',tag:'Optional · paid',
+  why:'Agents propose evidence for unconfirmed inputs. SSVC decides with or without them.',
+  steps:'Set PATCHTRIAGE_AGENTS=1 together with one provider and its key. .env.example lists the names.'}]
+function setupGuide(s){
+ const missing=setupKeys.filter(k=>!s[k.id]).length
+ const box=panel(root,'Setup',{scope:missing?'Everything works without keys':'Complete',cls:'setup'})
+ for(const k of setupKeys){
+  const row=el(box,'div',null,'setup-row'),text=el(row,'div'),head=el(text,'div',null,'row')
+  el(head,'strong',k.name);badge(head,s[k.id]?'Configured':k.tag,s[k.id]?'green':'')
+  el(text,'p',k.why,'quiet')
+  if(!s[k.id]){const p=el(text,'p',k.steps+' ');if(k.url)link(p,k.url,'Open the page')}
+  el(row,'code',k.env)
+ }
+ if(!missing)return
+ el(box,'h3','How to set a key')
+ const list=el(box,'ol',null,'setup-steps'),step=(text,code)=>{const li=el(list,'li');el(li,'span',text);if(code)el(li,'code',code)}
+ if(s.container){
+  step('In the PatchTriage folder, create your settings file (PowerShell, macOS and Linux):','cp .env.example .env')
+  step('Open .env in a text editor and paste the key after the equals sign:','NVD_API_KEY=your-key')
+  step('Apply it. Collected data is kept:','docker compose up -d gui')
+ }else{
+  step('Stop PatchTriage with Ctrl+C and run the setup wizard. It checks and saves the keys:','patchtriage setup')
+  step('Start it again. Collected data is kept:','patchtriage serve')
+ }
+ step('Come back here. Select Test connection next to NVD to confirm that the key is accepted.')
 }

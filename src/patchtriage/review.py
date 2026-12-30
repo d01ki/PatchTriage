@@ -2,7 +2,10 @@
 import json
 from datetime import datetime
 
+from . import policy
+from .models import Finding
 from .monitor import UTC, db, dump
+from .ssvc import assess
 from .watch import refresh
 
 
@@ -43,6 +46,16 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
                   (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at,code_path))
 
 
+def outcomes(inputs):
+    """The SSVC decision for each Automatable answer, so a review shows its effect first."""
+    result = {}
+    for value in ("yes","no"):
+        finding = Finding.model_validate(inputs)
+        finding.ssvc_inputs["automatable"] = value
+        result[value] = assess(finding).decision_label
+    return result
+
+
 def project(path, rows, detail=False):
     prepare(path)
     with db(path) as c:
@@ -67,7 +80,8 @@ def project(path, rows, detail=False):
             code_path=note.get("code_path","unknown") if current else "unknown",
             evidence=note.get("evidence","") if current else "",
             review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
-            missing=a["needs_confirmation"],refs=row["evidence"]))
+            missing=a["needs_confirmation"],refs=row["evidence"],
+            policy=policy.evaluate(Finding.model_validate(row["inputs"]),a) if latest else None))
         if detail:
             result[-1]["points"] = [
                 dict(key=key, label=a[key]["label"], source=a[key]["source"],
@@ -75,5 +89,7 @@ def project(path, rows, detail=False):
                      confirm=a[key]["needs_confirmation"])
                 for key in ("exploitation", "system_exposure", "automatable", "human_impact",
                             "mission_impact", "safety_impact")]
+            if latest and not row["withdrawn"]:
+                result[-1]["outcomes"] = outcomes(row["inputs"])
             result[-1].update(rationale=a["rationale"], tree=row["tree"], reviewed_at=note.get("at", "") if current else "")
     return result

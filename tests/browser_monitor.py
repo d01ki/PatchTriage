@@ -37,9 +37,9 @@ def main():
         print(page.locator("#monitor main").inner_text(), flush=True)
         if "--live" in sys.argv:
             for source in ("KEV", "NVD"):
-                button = page.get_by_role("button", name=source + " connection test")
+                button = page.get_by_role("button", name="Test connection: " + {"KEV": "CISA KEV"}.get(source, source))
                 button.click()
-                expect(button.locator("xpath=following-sibling::span")).to_have_text("Connected", timeout=40000)
+                expect(button.locator("xpath=following-sibling::span")).to_contain_text("Connected", timeout=40000)
                 print(source, "OK", flush=True)
         page.reload()
         expect(page.locator("#monitor h1")).to_have_text("Settings")

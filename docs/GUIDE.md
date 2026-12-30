@@ -282,6 +282,36 @@ current results, recent job failures, active jobs, and this tab's queued work.
 Queued work is tied to the target's input revision, so changing the evidence
 does not silently run a previously queued assessment against new inputs.
 
+### Triage criteria: what to look at first
+
+SSVC decides the priority. Many findings share a decision, so one fixed set of
+criteria (`src/patchtriage/policy.py`, shown under **Settings**) orders them.
+The rules, the console and every AI prompt use the same text.
+
+| Vulnerability class (from CVSS and CWE) | Internet-facing or unconfirmed | Internal, e.g. backend database | Local or client only |
+|---|---|---|---|
+| Unauthenticated RCE, authentication bypass, unauthenticated data access | **Act first** | Standard | Watch |
+| Denial of service, local, user interaction, adjacent, account required, limited impact | Watch | Watch | Watch |
+| Not classified | Standard | Standard | Watch |
+
+- Active exploitation (KEV or CISA Vulnrichment) is always **Act first**.
+- A public exploit is never **Watch**.
+- Denial of service is not **Watch** when you confirmed that an outage stops an
+  essential function (Mission Impact MEF Failure or Mission Failure).
+- An unconfirmed exposure counts as internet-facing. Only confirmed context
+  lowers attention.
+
+The criteria do not change an SSVC outcome. To lower the outcome itself, confirm
+its inputs: set System Exposure in **Assets**, and answer **Automatable** on the
+vulnerability page. The form shows the decision each answer leads to, and
+suggests an answer when the published metrics support one. For example, a
+local-only vulnerability is not automatable.
+
+SSVC is as accurate as its inputs. Until you confirm them, exposure and
+Automatable assume the worst case, which ranks many findings too high. Mission
+and safety impact assume a moderate case (Human Impact Low), which can rank a
+**critical system too low**. Set all three once per asset to remove both errors.
+
 ### Where GUI data is stored
 
 The scan/SBOM upload and generated HTML report are processed on the machine
@@ -549,6 +579,11 @@ from the cache.
 
 ## Optional AI explanations
 
+AI does not decide. A model can answer the same question differently, can be
+steered by text inside an advisory, and leaves no rule to audit. PatchTriage uses
+it for what rules cannot do: read prose, propose a value with a quote as
+evidence, and explain a result.
+
 The `ai` backend is provider-neutral. Choose exactly where finding evidence is
 sent; PatchTriage never switches providers implicitly when more than one is
 configured. The Docker image already includes the AI client libraries; set the
@@ -649,8 +684,14 @@ The GUI binds to localhost by default. For a trusted container or platform
 service, bind explicitly and supply its assigned port:
 
 ```bash
-patchtriage serve --host 0.0.0.0 --port 8765 --no-browser
+PATCHTRIAGE_ALLOWED_HOSTS=triage.example.com \
+  patchtriage serve --host 0.0.0.0 --port 8765 --no-browser
 ```
+
+The local console has no sign-in, so it refuses a non-loopback address unless
+you name its host (`PATCHTRIAGE_ALLOWED_HOSTS`), run public mode, or run in a
+container that publishes the port on 127.0.0.1 (`PATCHTRIAGE_LOCAL_CONTAINER=1`,
+set by Docker Compose). Naming a host is not access control: put your own in front.
 
 Do not use `patchtriage demo` as a web-service start command: it writes a
 report and exits, so no port remains open. The production demo at
@@ -720,10 +761,10 @@ patchtriage verify --repeats 25 --output verification_report.json
 
 Start with `docker compose up -d --build gui` on the loopback interface. Use the same browser profile and host for each visit. No login. Keep the dashboard private. The public deployment mode does not mount monitor routes. The Compose GUI port is bound to 127.0.0.1. For an offline demonstration use the CLI demo or disable the monitor and use the bundled demo.
 
-1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. NVD publications of the last 90 days are added once for the activity chart; if that request fails, the normal window is still saved and the history is retried. GitHub advisories cover seven days initially. CVE records (hourly) and Exploit-DB search metadata (six-hourly) rotate through up to 20 public IDs per run. They are partial samples, not a full mirror. EPSS refreshes daily for known NVD/KEV IDs. EPSS, CVE and Exploit-DB wait for public IDs on first launch. Newly added IDs may need the next cycle. KEV daily counts stay unconfirmed until a successful refresh at or after 08:00 JST. First detections include the initial import. Search recognizes compact forms of explicit nicknames such as “aka Demo-Bug” via “demobug”. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed. On Overview a dash means not collected and `0` means collected with no match; a failed source is labelled. **Last 24 hours** uses exact times for NVD; KEV and Exploit-DB publish dates only, so both dates the window touches are included. A public PoC counts on the day its first reference appeared: the Exploit-DB publication date, or the day an NVD reference was first observed. Charts use JST days, and today's point is incomplete. Select a finding to open `/vulnerability?cve=…` with its SSVC rationale, evidence, review form and decision history.
+1. Overview and Intelligence read SQLite even with no targets. First sync needs Internet access. KEV runs at startup, every 15 min and around 08:00 JST. Initial NVD covers 30 days of changes, then a two-hour delta with overlap. The initial window is split into three-day slices, newest first. Each slice is committed separately and a restart resumes at the next one; the success time is recorded only when all of them are stored, so no gap is skipped. NVD publications of days 31–90 are added once for the activity chart in ten-day slices; if one fails, the normal window is still saved and the rest is retried. GitHub advisories cover seven days initially. CVE records (hourly) and Exploit-DB search metadata (six-hourly) rotate through up to 20 public IDs per run. They are partial samples, not a full mirror. EPSS refreshes daily for known NVD/KEV IDs from the bulk file; if that is unavailable, the query API is used in batches of 50. Only the latest score is stored. EPSS runs once more right after the first NVD synchronization. EPSS, CVE and Exploit-DB wait for public IDs on first launch. Newly added IDs may need the next cycle. KEV daily counts stay unconfirmed until a successful refresh at or after 08:00 JST. First detections include the initial import. Search recognizes compact forms of explicit nicknames such as “aka Demo-Bug” via “demobug”. A failed source keeps the previous successful snapshot. Look at Settings before interpreting an empty feed. On Overview a dash means not collected and `0` means collected with no match; a failed source is labelled. **Last 24 hours** uses exact times for NVD; KEV and Exploit-DB publish dates only, so both dates the window touches are included. A public PoC counts on the day its first reference appeared: the Exploit-DB publication date, or the day an NVD reference was first observed. Charts use JST days, and today's point is incomplete. Select a finding to open `/vulnerability?cve=…` with its SSVC rationale, evidence, review form and decision history.
 2. Assets opens the workspace directly at /assets. The shared navigation keeps the selected target and running jobs in place. Use the browser history to return to Intelligence or Triage. Import a repository, scan or SBOM, set exposure and impact, and run triage. Each successful non-demo run registers the CVE findings resolved by the existing pipeline. Repeat after changing assets or context and to discover newly affected packages. An absent finding is not proof of non-applicability. Archived decisions are not substitutes for fresh scanner runs.
 3. Triage shows per-workspace re-evaluation for existing CVE matches when KEV or NVD evidence changes. It does not rewrite the original report or BOD evaluation. Record network reachability and code invocation independently with local evidence. Neither changes SSVC automatically. Confirming Automatable here affects the monitor snapshot only. Use Assets for enduring overrides and explicit System Exposure. A new asset run replaces the monitor inputs. If KEV disappears, investigate the retained Active result and refresh the underlying asset evidence.
-4. Agent Activity lists up to 100 recent calls. Settings reports configuration and source state. KEV and NVD connection tests use the fixed upstream endpoints without updating cursors. Intelligence displays prior placement hypotheses for an exact KEV vendor/product pair for 30 days, with version applicability unconfirmed. Change environment variables and recreate the GUI container. No API key entry or secret readback in the browser.
+4. Agent Activity lists up to 100 recent calls. Settings reports configuration and source state. KEV and NVD connection tests use the fixed upstream endpoints without updating cursors. Intelligence displays prior placement hypotheses for an exact KEV vendor/product pair for 30 days, with version applicability unconfirmed. Settings also shows progress and the next run, and Sync now brings a free source forward (at most once a minute). Change `.env` and recreate the GUI container. No API key entry or secret readback in the browser.
 
 |Environment|Meaning|
 |---|---|
@@ -736,11 +777,11 @@ Start with `docker compose up -d --build gui` on the loopback interface. Use the
 |PATCHTRIAGE_AUTO_AGENTS=1|Additionally allow background suggestions for watched findings with public records, including after restart.|
 |PATCHTRIAGE_DAILY_CALLS|Default 10, maximum 500 provider attempts per UTC day per browser workspace. Set 0 to prevent new calls. This is not a monetary cap. Set separate provider-side spending limits.|
 
-Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. A request that fails is tried at most twice per day. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 
-Offline checks: `python -m pytest tests -q -m "not network"`, `node --test tests/webapp_state.test.cjs tests/dashboard.test.cjs`, `docker compose config --quiet`.
+Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. Also run `docker compose config --quiet`.
 
 
 For the browser smoke test, install Playwright in the test environment and run
