@@ -84,6 +84,16 @@ def _load_config(
     cfgmod.apply_to_env()
 
 
+def _plain(value) -> str:
+    """Untrusted text for the terminal: no Rich markup, no control characters.
+
+    Package names, advisory titles and error messages come from scan files and
+    remote services. A name such as ``[/red]`` must not stop the report, and an
+    escape sequence must not reach the terminal.
+    """
+    return escape("".join(ch if ch.isprintable() or ch in "\n\t" else "?" for ch in str(value)))
+
+
 def _write_report(path: Path, text: str) -> None:
     """Write a report, or stop with a short fix instead of a traceback."""
     try:
@@ -122,7 +132,7 @@ def _pipeline(files, fmt, asset_override, inventory_path, use_nvd, nvd_api_key,
         model=model, escalation_model=escalation_model,
         ai_provider=ai_provider, ai_base_url=ai_base_url, jobs=jobs,
         batch=batch, limit=limit,
-        progress=lambda msg: console.print(f"[dim]{msg}[/dim]"))
+        progress=lambda msg: console.print(f"[dim]{_plain(msg)}[/dim]"))
     subset = result.subset
     if triage_backend == "cascade":
         esc = sum(1 for f in subset if (f.triage or {}).get("escalated"))
@@ -141,7 +151,7 @@ def _pipeline(files, fmt, asset_override, inventory_path, use_nvd, nvd_api_key,
                       f"decisions verified; {len(summary['flagged'])} flagged "
                       f"for human review:[/yellow]")
         for vid, flags in summary["flagged"][:10]:
-            console.print(f"  [yellow]FLAG {vid}: {', '.join(flags)}[/yellow]")
+            console.print(f"  [yellow]FLAG {_plain(vid)}: {_plain(', '.join(flags))}[/yellow]")
     else:
         console.print(f"[green]audit: {summary['verified']}/{summary['total']} "
                       f"decisions verified against deterministic signals[/green]")
@@ -157,7 +167,7 @@ def _emit(result, output, html, coverage_warnings=()):
         result.findings, result.actions, not coverage.get("complete"),
         str(coverage.get("status") or ""), coverage)
     if message:
-        console.print(f"[yellow]{message}[/yellow]")
+        console.print(f"[yellow]{_plain(message)}[/yellow]")
     if html:
         html_path = Path(html)
         _write_report(html_path, render_html(
@@ -322,6 +332,9 @@ def _check_input_files(files: list[Path], fmt: Optional[str]) -> None:
         except json.JSONDecodeError as exc:
             problems.append(f"{label}: invalid JSON ({escape(str(exc))})")
             continue
+        except (ValueError, RecursionError):
+            problems.append(f"{label}: JSON is nested too deeply or holds an oversized number")
+            continue
         except OSError as exc:
             problems.append(f"{label}: {escape(exc.strerror or str(exc))}")
             continue
@@ -371,8 +384,8 @@ def _upgrade_action_table(actions: list[Action]) -> None:
         table.add_row(
             str(index),
             action.top_priority,
-            action.package,
-            f"{action.installed_version or '?'} -> {action.target_version}",
+            _plain(action.package),
+            _plain(f"{action.installed_version or '?'} -> {action.target_version}"),
             str(len(action.cves)),
         )
     console.print(table)
@@ -423,7 +436,7 @@ def _prompt_check_commands() -> list[str]:
         try:
             parse_check_command(value)
         except RemediationError as exc:
-            console.print(f"[red]{exc}[/red]")
+            console.print(f"[red]{_plain(exc)}[/red]")
             continue
         checks.append(value)
 
@@ -470,7 +483,7 @@ def _print_remediation_result(result) -> None:
         f"  files:     {', '.join(result.changed_files)}"
     )
     for warning in result.warnings:
-        console.print(f"[yellow]warning:[/yellow] {warning}")
+        console.print(f"[yellow]warning:[/yellow] {_plain(warning)}")
     if result.scan.remaining_cves:
         console.print(
             "[red]remaining target CVEs:[/red] "
@@ -527,7 +540,7 @@ def _execute_remediation_cli(
             manifest=manifest,
         )
     except RemediationError as exc:
-        console.print(f"[red]remediation failed:[/red] {exc}")
+        console.print(f"[red]remediation failed:[/red] {_plain(exc)}")
         raise typer.Exit(code=1)
     _print_remediation_result(result)
     if result.status == "verification_failed":
@@ -695,7 +708,7 @@ def remediate(
             manifest=manifest,
         )
     except (RemediationError, ValueError, OSError) as exc:
-        console.print(f"[red]remediation failed:[/red] {exc}")
+        console.print(f"[red]remediation failed:[/red] {_plain(exc)}")
         raise typer.Exit(code=1)
 
 
@@ -911,7 +924,7 @@ def start():
             try:
                 evidence = _acquire_repository(_strip_input_quotes(entered))
             except RepositoryError as exc:
-                console.print(f"[red]{exc}[/red]")
+                console.print(f"[red]{_plain(exc)}[/red]")
                 continue
             files = []
             console.print(
@@ -1052,13 +1065,13 @@ def start():
             declared_coverage=declared_coverage,
             provider_status=provider_status)
     except ValueError as exc:  # unrecognized format
-        console.print(f"[red]{exc}[/red]")
+        console.print(f"[red]{_plain(exc)}[/red]")
         raise typer.Exit(1)
     finally:
         if evidence_dir is not None:
             shutil.rmtree(evidence_dir, ignore_errors=True)
     for warning in warnings:
-        console.print(f"[yellow]{warning}[/yellow]")
+        console.print(f"[yellow]{_plain(warning)}[/yellow]")
     _emit(result, Path(output), Path(html), coverage_warnings=warnings)
     _offer_browser(Path(html))
     if any(
@@ -1088,7 +1101,7 @@ def start():
                     timeout=600,
                 )
             except (RemediationError, ValueError, OSError) as exc:
-                console.print(f"[red]remediation failed:[/red] {exc}")
+                console.print(f"[red]remediation failed:[/red] {_plain(exc)}")
                 raise typer.Exit(code=1)
 
 
@@ -1375,8 +1388,8 @@ def fleet(
         if status == "imported":
             detail = (f"{row.get('component_count', 0)} components "
                       f"({row.get('coverage_status', '')})")
-        table.add_row(row["repository"], f"[{style}]{status}[/{style}]",
-                      detail[:80])
+        table.add_row(_plain(row["repository"]), f"[{style}]{status}[/{style}]",
+                      _plain(detail[:80]))
     console.print(table)
     listing = report["listing"]
     skipped = listing["skipped_forks"] + listing["skipped_archived"]
@@ -1386,9 +1399,9 @@ def fleet(
             f"{listing['skipped_archived']} archived; use --include-forks / "
             "--include-archived to import them[/dim]")
     for warning in listing["warnings"]:
-        console.print(f"[yellow]note:[/yellow] {warning}")
+        console.print(f"[yellow]note:[/yellow] {_plain(warning)}")
     if report["stopped_reason"]:
-        console.print(f"[red]stopped:[/red] {report['stopped_reason']}")
+        console.print(f"[red]stopped:[/red] {_plain(report['stopped_reason'])}")
 
     fleet_ids = [row["target_id"] for row in report["results"]
                  if row.get("target_id")]
@@ -1415,7 +1428,7 @@ def fleet(
                     f"out-of-cycle {outcome.get('out_of_cycle', 0)}")
             except Exception as exc:
                 failures += 1
-                console.print(f"[red]{label}: assessment failed - {exc}[/red]")
+                console.print(f"[red]{label}: assessment failed - {_plain(exc)}[/red]")
         if failures:
             console.print(
                 f"[yellow]{failures} target(s) failed assessment; they are "
@@ -1441,8 +1454,8 @@ def fleet(
             outcome_cell = (f"[{style}]{outcome_text}[/{style}]"
                             if style else outcome_text)
             queue_table.add_row(
-                outcome_cell, entry.get("target_name", ""),
-                str(entry.get("summary", ""))[:60],
+                outcome_cell, _plain(entry.get("target_name", "")),
+                _plain(str(entry.get("summary", ""))[:60]),
                 str(entry.get("kev_count") or "-"),
                 f"{entry.get('deadline_days', 90)}d")
         console.print(queue_table)
@@ -1505,7 +1518,7 @@ def _print_actions(actions) -> None:
         priority = priority_definition(a.top_priority)
         pri_text = priority["ssvc_outcome"]
         pri = f"[{style}]{pri_text}[/{style}]" if style else pri_text
-        table.add_row(str(i), pri, a.summary[:60], str(len(a.cves)),
+        table.add_row(str(i), pri, _plain(a.summary[:60]), str(len(a.cves)),
                       str(a.kev_count) if a.kev_count else "-",
                       f"{a.deadline_days}d", _bod_cell(a),
                       "-" if a.effective_deadline_days is None

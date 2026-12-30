@@ -494,7 +494,8 @@ def _fetch_vuln(vid: str, client: httpx.Client, cache: dict,
 def load_sbom_result(path: str | Path, asset: Asset | None = None,
                      progress=None) -> SbomLoadResult:
     """Resolve an SBOM and return findings with completeness evidence."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    from .parsers import read_document
+    data = read_document(path)
     components = parse_sbom_components(data)
     # An SPDX document listing only its own subject has no dependencies to
     # check; that is an empty result, not a malformed SBOM.

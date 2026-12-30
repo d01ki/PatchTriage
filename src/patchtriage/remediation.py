@@ -563,7 +563,8 @@ def _run_command(
 def _git(git: str, args: list[str], *, cwd: Path | None = None,
          runner: Runner = subprocess.run) -> subprocess.CompletedProcess:
     completed = runner(
-        [git, *args],
+        # A repository's own config may name a program for git to run.
+        [git, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull, *args],
         cwd=cwd,
         capture_output=True,
         text=True,

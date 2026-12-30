@@ -649,8 +649,14 @@ The GUI binds to localhost by default. For a trusted container or platform
 service, bind explicitly and supply its assigned port:
 
 ```bash
-patchtriage serve --host 0.0.0.0 --port 8765 --no-browser
+PATCHTRIAGE_ALLOWED_HOSTS=triage.example.com \
+  patchtriage serve --host 0.0.0.0 --port 8765 --no-browser
 ```
+
+The local console has no sign-in, so it refuses a non-loopback address unless
+you name its host (`PATCHTRIAGE_ALLOWED_HOSTS`), run public mode, or run in a
+container that publishes the port on 127.0.0.1 (`PATCHTRIAGE_LOCAL_CONTAINER=1`,
+set by Docker Compose). Naming a host is not access control: put your own in front.
 
 Do not use `patchtriage demo` as a web-service start command: it writes a
 report and exits, so no port remains open. The production demo at

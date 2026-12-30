@@ -12,6 +12,8 @@ candidates for the review form. Nothing here writes an SSVC input.
 """
 from __future__ import annotations
 
+import re
+
 from .models import Finding
 
 VERSION = "1"
@@ -61,15 +63,17 @@ def _metrics(vector: str) -> dict[str, str]:
 
 
 def _cwe(values) -> set[int]:
-    return {int(v[4:]) for v in values or [] if str(v).upper().startswith("CWE-") and v[4:].isdigit()}
+    found = (re.fullmatch(r"CWE-([0-9]{1,6})", str(v), re.IGNORECASE) for v in values or [])
+    return {int(m[1]) for m in found if m}
 
 
 def classify(vector: str, cwes=()) -> dict:
     """The vulnerability class and the published facts behind it (CVSS v2 to v4)."""
     m = _metrics(vector)
-    if "AV" not in m:
-        return {"key": "unknown", "label": CLASSES["unknown"], "evidence": ["No CVSS vector was published"]}
-    impact = [m.get("V" + k, m.get(k, "N")) for k in "CIA"]
+    impact = [m.get("V" + k, m.get(k)) for k in "CIA"]
+    if m.get("AV") not in ("N", "A", "L", "P") or None in impact:
+        # An incomplete vector must not look like a low-impact vulnerability.
+        return {"key": "unknown", "label": CLASSES["unknown"], "evidence": ["No complete CVSS vector was published"]}
     if "AU" in m and "VC" not in m:  # CVSS v2 writes Au, and P/C instead of L/H
         access = "N" if m["AU"] == "N" else "L"
         impact = [{"C": "H", "P": "L"}.get(v, v) for v in impact]

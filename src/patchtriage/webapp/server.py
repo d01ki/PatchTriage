@@ -7,7 +7,10 @@ multipart parsing. Binds to localhost only.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+from functools import lru_cache
 import os
 import re
 import secrets
@@ -175,6 +178,18 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._connection_slots.release()
+
+
+@lru_cache(maxsize=4)
+def _script_hashes(html: str) -> str:
+    """CSP sources for the scripts shipped in one of our own page constants.
+
+    Only these exact scripts run, so text injected through a feed or a scan
+    file cannot execute. Reports contain findings and get no script at all.
+    """
+    return " ".join(
+        "'sha256-" + base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode() + "'"
+        for script in re.findall(r"<script>(.*?)</script>", html, re.DOTALL))
 
 
 def _validate_backend(backend: str) -> str:
@@ -573,7 +588,7 @@ def _fleet_import_work(workspace: str, owner_url: str, options: dict):
 def _detect_format(content: str) -> str:
     try:
         data = json.loads(content)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return ""
     return is_sbom(data) or sniff_format(data) or ""
 
@@ -627,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
             f"HttpOnly; SameSite=Strict{secure}"
         )
 
-    def _security_headers(self):
+    def _security_headers(self, scripts: str = "'none'"):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Set-Cookie", self._session_cookie())
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -637,7 +652,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
-            "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+            f"style-src 'self' 'unsafe-inline'; script-src {scripts}; "
             "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
             "form-action 'self'",
         )
@@ -651,11 +666,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send(self, body: bytes, ctype="text/html; charset=utf-8", status=200):
+    def _send_page(self, html: str):
+        return self._send(html.encode("utf-8"), scripts=_script_hashes(html))
+
+    def _send(self, body: bytes, ctype="text/html; charset=utf-8", status=200,
+              scripts: str = "'none'"):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self._security_headers()
+        self._security_headers(scripts)
         self.end_headers()
         self.wfile.write(body)
 
@@ -680,7 +699,7 @@ class Handler(BaseHTTPRequestHandler):
         except TimeoutError as exc:
             self.close_connection = True
             raise RequestError("request body timed out", 408) from exc
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:
             raise RequestError("request body must be valid UTF-8 JSON") from exc
         if not isinstance(body, dict):
             raise RequestError("request body must be a JSON object")
@@ -757,7 +776,7 @@ class Handler(BaseHTTPRequestHandler):
         if continuous.allowed(self):
             from .dashboard import PAGE, ROUTES
             if path in ROUTES:
-                return self._send(PAGE.encode("utf-8"))
+                return self._send_page(PAGE)
             if path == "/api/monitor":
                 return self._send_json(continuous.state(workspace,self.path))
             if path == "/api/vulnerability":
@@ -766,7 +785,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     return self._send_json({"error":str(exc)},400)
         if path == "/":
-            return self._send(INDEX_HTML.encode("utf-8"))
+            return self._send_page(INDEX_HTML)
         if path == "/api/config":
             has_ai = _ai_available()
             backends = ["rules"] + (["ai", "cascade"] if has_ai else [])
@@ -1267,8 +1286,27 @@ class Handler(BaseHTTPRequestHandler):
         return self._send_json({"error": "not found"}, 404)
 
 
+def _require_safe_bind(host: str) -> None:
+    """Local mode has no sign-in, so it must not listen on a network by accident.
+
+    The Host check stops browsers, not a client that writes ``Host: localhost``
+    itself. Compose publishes the container port on 127.0.0.1 only and says so.
+    """
+    if (host in continuous.LOOPBACK or _is_public_mode()
+            or os.environ.get("PATCHTRIAGE_LOCAL_CONTAINER") == "1"
+            or os.environ.get("PATCHTRIAGE_ALLOWED_HOSTS", "").strip()):
+        return
+    raise SystemExit(
+        f"Refusing to listen on {host}: the local console has no sign-in, and "
+        "anyone on that network could use your tokens and read your assets.\n"
+        "Use the default 127.0.0.1, or set PATCHTRIAGE_LOCAL_CONTAINER=1 in a "
+        "container whose port is published on 127.0.0.1 only. A server behind "
+        "your own access control sets PATCHTRIAGE_ALLOWED_HOSTS.")
+
+
 def serve(host: str = "127.0.0.1", port: int = 8765,
           open_browser: bool = True) -> None:
+    _require_safe_bind(host)
     httpd = _BoundedHTTPServer((host, port), Handler)
     stop_sweeper = threading.Event()
     continuous.start(host,stop_sweeper)
