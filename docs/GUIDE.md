@@ -808,7 +808,34 @@ while it is open, starting a day after the last triage run.
   growing intervals of up to a day. Settings shows the state of each asset and
   **Check now**.
 
-Monitor agents send a CVE, selected public record fields, hashes, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. A request that fails is tried at most twice per day. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+### Monitor agents
+
+Two agents work in sequence, and neither decides a priority:
+
+1. The **intelligence agent** reads the public records of a CVE and describes the
+   product, its usual placement, the attack conditions and the impact.
+2. The **triage agent** receives the checked notes of the first one, the same
+   public records and one exposure category. It proposes values for unconfirmed
+   SSVC inputs, or a question for the analyst.
+3. You check the quoted evidence and confirm an input. The SSVC table decides.
+
+Start them from **Research next finding** in Agent Activity or from a
+vulnerability page. With `PATCHTRIAGE_AUTO_AGENTS=1` they work through the queue
+in the background, most urgent finding first. Agent Activity shows the queue,
+the requests left today and the reason whenever a request gave no result.
+Findings with a checked suggestion carry an **AI note** mark in Triage.
+
+- An older CVE outside the synchronized window is read from NVD by its ID.
+- A rejected key, a rate limit or an outage pauses automatic research for 5
+  minutes, doubling up to 6 hours. The findings stay in the queue. A restart ends
+  the pause, so a corrected key works at once.
+- Two rejected answers set a finding aside until its evidence changes.
+- **Test connection** in Settings checks the key and the model without a paid
+  request.
+- Small local models work, but many of their notes are rejected or of little use.
+  Expect about a minute per finding without a GPU.
+
+Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With PATCHTRIAGE_AUTO_AGENTS=1 the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 

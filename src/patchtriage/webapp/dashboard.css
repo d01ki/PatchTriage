@@ -243,6 +243,8 @@ body .workspace{display:block}
 .detail.single{grid-template-columns:minmax(0,1fr)}
 .detail .panel>.quiet,.detail .panel>p{margin-top:10px}
 .points{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:14px 0 12px!important;list-style:none}
+#monitor .pipeline+p,#monitor .pipeline~.table-wrap,#monitor .pipeline~.row{margin-top:12px}
+.pipeline{grid-template-columns:repeat(4,minmax(0,1fr))}
 .point{position:relative;display:grid;align-content:start;justify-items:start;gap:4px;padding:11px 13px;border:1px solid var(--stroke);border-radius:10px}
 .point span{font-size:14px;color:var(--secondary)}
 .point span.badge{color:inherit}

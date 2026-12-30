@@ -24,7 +24,7 @@ their hashes. Reports run no script at all.
   the package names and versions of an uploaded SBOM. This happens when you run
   triage, and once a day only if you set `PATCHTRIAGE_SBOM_RECHECK=1`.
 - AI providers receive data only after you choose one. The monitor agents send
-  public records and one exposure category. The `ai` and `cascade` backends send
+  public records, checked notes about them and one exposure category. The `ai` and `cascade` backends send
   the CVE, the package name and version, public scores, and the SSVC
   categories. Asset, host and repository names, owners, notes, context
   sources, references and file paths are never sent.

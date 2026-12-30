@@ -9,6 +9,7 @@ from .. import config, feeds, monitor, policy, recheck, research, review, target
 
 log = logging.getLogger(__name__)
 ACTIVE = False
+_failures = {}         # findings whose answers were rejected, per process
 _check_now = set()   # workspaces whose user asked for an SBOM check
 _wake = threading.Event()
 LOOPBACK = ("localhost","127.0.0.1","::1")
@@ -22,38 +23,80 @@ def private(workspace):
     return targets.targets_dir(workspace) / "decisions.sqlite3"
 
 
+def waiting(local,rows):
+    """Findings the agents have not covered, most urgent first."""
+    with monitor.db(local) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS processed(id TEXT PRIMARY KEY, at TEXT)")
+        done = {(r["id"],r["at"]) for r in c.execute("SELECT * FROM processed")}
+    order = ("Immediate","Out-of-Cycle","Scheduled","Defer")
+    return sorted((r for r in rows if r["latest"] and r["missing"] and (r["id"],r["at"]) not in done),
+                  key=lambda r: (order.index(r["decision"]),-policy.RANK[r["policy"]["focus"]],r["cve"]))
+
+
+def public_records(path,local,key):
+    """Collected records plus NVD. None when NVD failed and nothing else is known."""
+    records = monitor.read(path,key)
+    try:
+        return research.with_nvd(local,key,records)
+    except Exception as exc:
+        log.warning("NVD lookup failed: %s",type(exc).__name__)
+        return records or None
+
+
+def covered(local,row):
+    with monitor.db(local) as c:
+        c.execute("INSERT OR REPLACE INTO processed VALUES(?,?)",(row["id"],row["at"]))
+
+
 def assist(path,local,assets,failures):
     """Research at most one finding: the most urgent one with unconfirmed inputs.
 
     Agents only store suggestions. A finding that keeps failing is set aside
     until its evidence changes, so it cannot use up the budget or block others.
+    A provider error is not the fault of a finding, which stays in the queue.
     """
+    return advance(path,local,assets,failures)["cve"]
+
+
+def advance(path,local,assets,failures):
+    """``assist`` with the reason, for a run that the user started."""
     if research.remaining(local) <= 0:
-        return None
-    with monitor.db(local) as c:
-        c.execute("CREATE TABLE IF NOT EXISTS processed(id TEXT PRIMARY KEY, at TEXT)")
-        done = {(r["id"],r["at"]) for r in c.execute("SELECT * FROM processed")}
-    rows = [r for r in review.project(local,watch.timeline(local,assets))
-            if r["latest"] and r["missing"] and (r["id"],r["at"]) not in done]
-    order = ("Immediate","Out-of-Cycle","Scheduled","Defer")
-    rows.sort(key=lambda r: (order.index(r["decision"]),-policy.RANK[r["policy"]["focus"]],r["cve"]))
-    for row in rows:
+        return dict(cve=None,status="budget")
+    result, skipped, offline = dict(cve=None,status="done"), 0, False
+    for row in waiting(local,review.project(local,watch.timeline(local,assets))):
         records = monitor.read(path,row["cve"])
-        if not records:
+        if not offline:
+            try:
+                records = research.with_nvd(local,row["cve"],records)
+            except Exception as exc:
+                log.warning("NVD lookup failed: %s",type(exc).__name__)
+                offline = True  # no further lookup in this pass
+        if offline and not records:  # stays in the queue, others go on
+            result = dict(cve=None,status="lookup_failed")
             continue
-        ok = (research.propose(local,row["cve"],records)
-              and research.propose(local,row["cve"],records,row["exposure"]))
-        mark = (row["id"],row["at"])
+        if not records:
+            skipped += 1
+            covered(local,row)  # returns to the queue when a source publishes a record
+            result = dict(cve=row["cve"],id=row["id"],status="no_records")
+            if skipped==3:  # NVD limits requests; the next pass continues
+                return dict(result,cve=None)
+            continue
+        notes, status = research.investigate(local,row["cve"],records,row["exposure"])
+        ok, mark = bool(notes), (row["id"],row["at"])
+        result = dict(cve=row["cve"],id=row["id"],status=status)
+        if status in ("off","budget","not_configured"):
+            return dict(result,cve=None)  # That says nothing about this finding.
+        if research.OUTAGE.fullmatch(status):
+            return result
+        if status=="running":
+            continue
         if not ok:
-            if research.remaining(local) <= 0:
-                return None  # The budget ran out. That says nothing about this finding.
             failures[mark] = failures.get(mark,0)+1
         if ok or failures[mark] >= research.ATTEMPTS:
             failures.pop(mark,None)
-            with monitor.db(local) as c:
-                c.execute("INSERT OR REPLACE INTO processed VALUES(?,?)",mark)
-        return row["cve"]
-    return None
+            covered(local,row)
+        return result
+    return result
 
 
 def recheck_sboms(path,stop):
@@ -109,14 +152,20 @@ def start(host,stop):
             except Exception as exc:
                 log.warning("Workspace refresh failed: %s",type(exc).__name__)
 
+    if os.getenv("PATCHTRIAGE_AGENTS")=="1":
+        for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
+            try:
+                research.interrupted(local)
+            except Exception as exc:
+                log.warning("Agent history failed: %s",type(exc).__name__)
+
     def automatic():
         # Separate from synchronization so a stalled model cannot block KEV.
-        failures = {}
         while not stop.wait(30):
             for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
                 try:
-                    if local.is_file():
-                        assist(path,local,targets.load_targets(local.parent.parent.name),failures)
+                    if local.is_file() and not research.readiness() and not research.paused(local):
+                        assist(path,local,targets.load_targets(local.parent.parent.name),_failures)
                 except Exception as exc:
                     log.warning("Automatic review failed: %s",type(exc).__name__)
 
@@ -165,12 +214,20 @@ def state(workspace,url):
     local = private(workspace)
     watch.setup(local)
     rows = review.project(local,watch.timeline(local,assets))
+    agents = None
     if os.getenv("PATCHTRIAGE_AGENTS")=="1":
+        ready = research.suggested(local)
+        for row in rows:
+            row["suggested"] = row["latest"] and bool(row["missing"]) and not row["evidence"] and row["cve"] in ready
+        queue = waiting(local,rows)
+        agents = dict(problem=research.readiness(),paused=research.paused(local),
+                      left=max(0,research.remaining(local)),waiting=len(queue),
+                      queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
         for row in view["items"]:
             row["knowledge"] = research.product_notes(local,row["feeds"])
     return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
-                decisions=rows,activity=research.activity(local),
+                decisions=rows,agents=agents,activity=research.activity(local),
                 rechecks=recheck.status(local,assets,lambda t: targets.summary_path(t["id"],workspace).exists())
                     if recheck.enabled() else [],
                 settings=dict(recheck=recheck.enabled(),container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
@@ -194,6 +251,8 @@ def vulnerability(workspace,url):
     rows = [r for r in watch.timeline(local,targets.load_targets(workspace)) if r["cve"]==key]
     feeds_ = monitor.read(feed(),key)
     agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
+    if agents:
+        feeds_ = research.known(local,key,feeds_)
     return dict(cve=key,feeds=feeds_,decisions=review.project(local,rows,detail=True),
                 knowledge=research.product_notes(local,feeds_) if agents else [],
                 notes=research.suggestions(local,key) if agents else [],
@@ -201,8 +260,11 @@ def vulnerability(workspace,url):
 
 
 def check_connection(source):
-    """Fixed public endpoints only. X and model requests are intentionally excluded."""
+    """Fixed endpoints only. X and paid model requests are intentionally excluded."""
     import httpx
+    if source=="ai" and os.getenv("PATCHTRIAGE_AGENTS")=="1":
+        from ..triage.providers import check_provider
+        return check_provider()
     if source=="nvd":
         key=os.getenv("NVD_API_KEY")
         response=httpx.get(monitor.NVD, params={"resultsPerPage":1},
@@ -238,6 +300,8 @@ def update(workspace,body):
         return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")
+    if body.get("next") is True:
+        return advance(feed(),local,assets,_failures)
     key = body["cve"]
     if not isinstance(key,str) or not monitor.CVE.fullmatch(key):
         raise ValueError("unknown CVE")
@@ -246,5 +310,9 @@ def update(workspace,body):
         rows = review.project(local,watch.timeline(local,assets))
         context = next(r["exposure"] for r in rows if r["latest"] and
                        r["id"]==body["id"] and r["cve"]==key)
-    notes = research.propose(local,key,monitor.read(feed(),key),context)
-    return {"notes":notes}
+    records = public_records(feed(),local,key)
+    if records is None:
+        return {"notes":[],"status":"lookup_failed"}
+    notes, status = (research.attempt(local,key,records) if context is None
+                     else research.investigate(local,key,records,context))
+    return {"notes":notes,"status":status}

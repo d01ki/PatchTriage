@@ -231,6 +231,15 @@ function intelligenceCard(parent,data){
   el(body,'small','Evidence '+String(v.evidence_id).slice(0,12)).title=v.evidence_id
  }
 }
+// Why a request gave no suggestion, in words the user can act on.
+const agentReasons={off:'AI agents are off',no_records:'NVD has no record of this CVE yet',lookup_failed:'The NVD record could not be read. Try again in a minute',
+ not_configured:'The AI provider is not configured completely. See Settings',budget:'The daily request limit is reached',
+ running:'A request for this finding is already running',repeated:'Two answers were rejected today. It is tried again tomorrow',
+ done:'No finding is waiting for research',ValueError:'Rejected: the answer did not quote its evidence',
+ RuntimeError:'The model gave no usable answer',Interrupted:'Interrupted by a restart',
+ 'HTTP 400':'The provider refused the request. Check that the model supports tool calls',
+ 'HTTP 401':'API key rejected','HTTP 402':'The provider account has no credit','HTTP 403':'API key rejected','HTTP 404':'Model or address not found','HTTP 429':'Provider rate limit reached'}
+const agentReason=s=>agentReasons[s]||(/Timeout/.test(s)?'The provider did not answer in time':/^HTTP 5/.test(s)?'The provider is unavailable':/Connect|Connection/.test(s)?'No connection to the provider':'Failed ('+s+')')
 function agentCard(parent,data,row){
  const box=panel(parent,'AI research',{scope:'Unconfirmed suggestions'})
  for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · '+k.evidence)
@@ -239,7 +248,7 @@ function agentCard(parent,data,row){
   const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet')
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
-   if(!r.notes.length)el(out,'p','No valid suggestion. Check the budget and Agent Activity.','quiet')
+   if(!r.notes.length)el(out,'p','No suggestion. '+agentReason(r.status)+'.','quiet')
    for(const n of r.notes)note(out,n,row)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
@@ -262,8 +271,27 @@ function note(parent,n,row){
 }
 
 /* Agent Activity ------------------------------------------------------------ */
+function agentPipeline(data){
+ const a=data.agents,s=data.settings,state=a.problem?'Setup needed':a.paused?'Paused':!a.left?'Daily limit reached':s.automatic?'Automatic':'Manual'
+ const box=panel(root,'Research pipeline',{scope:state}),steps=el(box,'ol',null,'points pipeline')
+ for(const [name,text] of [['Intelligence agent','Describes the product and the attack from public records'],['Triage agent','Uses those notes to propose SSVC inputs'],
+  ['Analyst','Checks the evidence and confirms an input'],['SSVC table','Decides the priority']]){const li=el(steps,'li',null,'point');el(li,'strong',name);el(li,'span',text)}
+ if(a.problem)el(box,'p',a.problem+' Nothing is sent until then.','notice')
+ else if(a.paused)el(box,'p',agentReason(data.activity[0]?.status)+'. Automatic research continues '+until(a.paused)+'.','notice')
+ el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting','num')
+ if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
+  idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
+ })
+ const row=el(box,'div',null,'row'),b=button(row,'Research next finding',async()=>{
+  b.disabled=true;out.textContent='Researching…'
+  try{const r=await send({action:'research',next:true});out.textContent=r.status==='ok'?r.cve+': suggestion ready':(r.cve?r.cve+': ':'')+agentReason(r.status);setTimeout(refresh,3000)}
+  catch(e){out.textContent=e.message}finally{b.disabled=false}
+ },{symbol:'sparkles',kind:'small'}),out=el(row,'span',null,'quiet');out.setAttribute('role','status')
+ b.disabled=!!a.problem||!a.left||!a.waiting
+}
 function agentActivity(data){
  pageHeader('Agent Activity',data)
+ if(data.agents)agentPipeline(data)
  const s=data.settings,box=panel(root,'Requests',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
  if(!data.activity.length){
   emptyState(box,'sparkles',s.agents?'No agent activity yet':'AI agents are off',
@@ -273,8 +301,9 @@ function agentActivity(data){
  }
  for(const r of data.activity){
   const d=el(box,'details',null,'log'),head=el(d,'summary')
-  el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status,r.status==='ok'?'green':'orange');el(head,'span',stamp(r.at),'quiet')
+  el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status==='ok'?'Checked':r.status==='running'?'Running':'No result',r.status==='ok'?'green':r.status==='running'?'blue':'orange');el(head,'span',stamp(r.at),'quiet')
   el(d,'p',r.provider+' · '+r.model+' · prompt '+r.version+' · estimated cost '+(r.cost_usd==null?'unknown':'USD '+r.cost_usd),'quiet')
+  if(!['ok','running'].includes(r.status))el(d,'p',agentReason(r.status)+'.')
   for(const n of JSON.parse(r.answer))note(d,n)
  }
 }
@@ -306,13 +335,19 @@ function settings(data){
  sbomChecks(data)
  setupGuide(s)
  const criteria=panel(root,'Triage criteria',{scope:'Version '+s.criteria.version}),rules=el(criteria,'dl',null,'facts')
- el(criteria,'p','SSVC decides the priority. These criteria order findings that share a decision, and AI agents receive the same text.','quiet')
+ el(criteria,'p','SSVC decides the priority. These criteria order findings that share a decision, and the AI triage agent receives the same text.','quiet')
  for(const [level,text] of s.criteria.rules){el(rules,'dt',level);el(rules,'dd',text)}
  const pair=el(root,'div',null,'pair')
  const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
  const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
  line('X',s.x?'On':'Off','Optional and paid. Set X_BEARER_TOKEN, PATCHTRIAGE_X_ENABLED=1 and a daily budget. The maximum query cost is reserved before each request.')
  line('AI agents',s.agents?'On':'Off',s.agents?s.provider+' · '+(s.automatic?'automatic':'manual')+' · '+s.daily+' requests per UTC day per browser':'Nothing is sent to an AI provider.')
+ if(s.agents){
+  const row=el(services,'div',null,'row'),b=button(row,'Test connection',async()=>{
+   b.disabled=true;out.textContent='';try{out.textContent=(await send({action:'check',source:'ai'})).detail}catch{out.textContent='Failed'}finally{b.disabled=false}
+  },{kind:'small'}),out=el(row,'span',null,'quiet');b.setAttribute('aria-label','Test connection: AI provider');out.setAttribute('role','status')
+  el(services,'p','Checks the key and the model. No finding is sent and no paid request is made.','quiet')
+ }
  const privacy=panel(pair,'Local workspace')
  el(privacy,'p','No sign-in. The console listens on this computer only, and browser data expires after 30 days of inactivity.')
  el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')

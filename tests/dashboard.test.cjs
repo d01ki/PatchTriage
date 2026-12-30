@@ -54,6 +54,21 @@ test('all views render hostile text without markup and without automatic writes'
   }
 });
 
+test('the agent pipeline shows its state, queue and reasons', async () => {
+  const activity=[{id:1,cve:'CVE-2020-1234',role:'triage',status:'HTTP 401',at:'2026-01-01T00:00:00Z',provider:'p',model:'m',version:'4',answer:'[]',cost_usd:null}];
+  const queue=[{id:'f',cve:'CVE-2020-1234',target:'<img src=x>',package:'demo',decision:'Scheduled'}];
+  const view=async agents=>{
+    const app=start(()=>ok({...sample(),activity,agents:{problem:'',paused:'',left:7,waiting:1,queue,...agents},settings:{agents:true,daily:'10',automatic:true}}),'','/activity');
+    await settle();return [app.main.text,app.main.all(n=>n.tag==='button'&&n.text.includes('Research next finding'))[0]];
+  };
+  let [text,next]=await view({});
+  for(const part of ['Automatic','7 of 10 requests left today','1 finding waiting','<img src=x>','API key rejected'])assert.ok(text.includes(part),part);
+  assert.ok(!next.disabled);
+  [text]=await view({paused:new Date(Date.now()+6e5).toISOString()});assert.match(text,/Paused.*API key rejected\. Automatic research continues in 10 min/s);
+  [text,next]=await view({problem:'No AI provider is configured.'});assert.ok(text.includes('Setup needed')&&next.disabled);
+  [text,next]=await view({left:0});assert.ok(text.includes('Daily limit reached')&&next.disabled);
+});
+
 test('zero, not collected and failed are shown differently', async () => {
   const values=async change=>{
     const data=sample();change(data);const app=start(()=>ok(data));await settle();

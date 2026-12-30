@@ -35,7 +35,7 @@ KEY = "CVE-2020-1234"
 
 def catalog(*args, **kw):
     return {"count": 1, "vulnerabilities": [dict(cveID=KEY, dateAdded="2026-12-28",
-            vendorProject="Vendor", product="demo", shortDescription="example", vulnerabilityName="demo")]}
+            vendorProject="Vendor", product="demo", shortDescription="example needs local access", vulnerabilityName="demo")]}
 
 
 class Sync(unittest.TestCase):
@@ -158,7 +158,7 @@ class Sync(unittest.TestCase):
         self.assertEqual(initial["reach"],"unknown")
         model = Mock()
         model.complete.return_value={"notes":[dict(field="automatable",value="no",
-            quote=str(next(iter(m.read(self.path,KEY)["kev"].get(k) for k in ("title","vendor")))),
+            quote=m.read(self.path,KEY)["kev"]["description"],
             confidence="medium",evidence_ids=[m.read(self.path,KEY)["kev"]["evidence_id"]],
             assumptions="WAF",missing="input path")]}
         with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",
