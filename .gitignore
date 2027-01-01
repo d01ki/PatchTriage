@@ -17,6 +17,10 @@ verification_report.json
 .env.*
 !.env.example
 
-# Personal Claude Code settings. CLAUDE.md and shared skills are committed.
-CLAUDE.local.md
-.claude/settings.local.json
+# Local development notes and tool settings. Never committed.
+/AGENTS.md
+/CLAUDE.md
+/CLAUDE.local.md
+/.agents/
+/.claude/
+/docs/continuous-triage/
