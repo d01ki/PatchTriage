@@ -37,6 +37,17 @@ def db(path):
         con.close()
 
 
+def add_column(c, table, column):
+    """Extend a table of an earlier version. Two requests may do this at the same time."""
+    if column.split()[0] in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column" not in str(exc):
+            raise
+
+
 def initialize(path):
     with db(path) as c:
         if c.execute("PRAGMA user_version").fetchone()[0] > 1:

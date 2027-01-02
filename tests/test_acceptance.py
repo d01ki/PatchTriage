@@ -560,3 +560,21 @@ def test_due_dates_come_from_the_settings(space):
 
 
 assert research  # A12 and the provider mocks of A17 are in test_evidence_validation.py
+
+
+def test_two_requests_can_extend_a_table_at_once(tmp_path):
+    class Late:  # the other request adds the column between the look and the change
+        def __init__(self, c):
+            self.c = c
+
+        def execute(self, sql):
+            found = self.c.execute(sql).fetchall()
+            if sql.startswith("PRAGMA"):
+                self.c.execute("ALTER TABLE t ADD COLUMN b TEXT")
+            return found
+    with monitor.db(tmp_path / "x") as c:
+        c.execute("CREATE TABLE t(a)")
+        monitor.add_column(Late(c), "t", "b TEXT")
+        assert [r[1] for r in c.execute("PRAGMA table_info(t)")] == ["a", "b"]
+        with pytest.raises(Exception, match="no such table"):
+            monitor.add_column(c, "missing", "b TEXT")

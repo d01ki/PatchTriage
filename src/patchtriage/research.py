@@ -59,11 +59,9 @@ def prepare(path):
         c.execute("""CREATE TABLE IF NOT EXISTS research(
           id INTEGER PRIMARY KEY, fingerprint TEXT, cve TEXT, role TEXT, model TEXT,
           provider TEXT, version TEXT, at TEXT, status TEXT, answer TEXT)""")
-        if "inputs" not in {r[1] for r in c.execute("PRAGMA table_info(research)")}:
-            # Without it an answer cannot be matched to an asset, so it is history only.
-            c.execute("ALTER TABLE research ADD COLUMN inputs TEXT")
-        if "dropped" not in {r[1] for r in c.execute("PRAGMA table_info(research)")}:
-            c.execute("ALTER TABLE research ADD COLUMN dropped TEXT DEFAULT '{}'")
+        # Without it an answer cannot be matched to an asset, so it is history only.
+        monitor.add_column(c, "research", "inputs TEXT")
+        monitor.add_column(c, "research", "dropped TEXT DEFAULT '{}'")
         # Which finding, in which version, used which request. Local only: a
         # model never receives the finding. Steps of one investigation share ``inv``.
         c.execute("""CREATE TABLE IF NOT EXISTS steps(
@@ -76,8 +74,7 @@ def prepare(path):
         c.execute("""CREATE TABLE IF NOT EXISTS knowledge(
           vendor TEXT, product TEXT, scope TEXT, cve TEXT, evidence TEXT, placement TEXT,
           updated TEXT, PRIMARY KEY(vendor,product,scope,cve))""")
-        if "quote" not in {r[1] for r in c.execute("PRAGMA table_info(knowledge)")}:
-            c.execute("ALTER TABLE knowledge ADD COLUMN quote TEXT DEFAULT ''")
+        monitor.add_column(c, "knowledge", "quote TEXT DEFAULT ''")
         c.execute("""CREATE TABLE IF NOT EXISTS judgements(seq INTEGER PRIMARY KEY, run INTEGER, item INTEGER,
           finding TEXT, version TEXT, state TEXT, reason TEXT, at TEXT)""")
         c.execute("CREATE TABLE IF NOT EXISTS lookups(cve TEXT PRIMARY KEY,at TEXT,body TEXT)")

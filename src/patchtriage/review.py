@@ -4,7 +4,7 @@ from datetime import datetime
 
 from . import policy
 from .models import Finding
-from .monitor import UTC, db, dump
+from .monitor import UTC, add_column, db, dump
 from .research import _plain
 from .ssvc import assess
 from .watch import refresh, setup
@@ -18,8 +18,7 @@ def prepare(path):
           evidence TEXT, field TEXT, value TEXT, previous_at TEXT)""")
 
 
-        if "code_path" not in {r[1] for r in c.execute("PRAGMA table_info(reviews)")}:
-            c.execute("ALTER TABLE reviews ADD COLUMN code_path TEXT DEFAULT 'unknown'")
+        add_column(c, "reviews", "code_path TEXT DEFAULT 'unknown'")
         # The suggestion an analyst started from, apart from the analyst's own evidence.
         c.execute("""CREATE TABLE IF NOT EXISTS adoptions(
           review INTEGER, run INTEGER, note INTEGER, body TEXT, PRIMARY KEY(review,run,note))""")
