@@ -1,4 +1,5 @@
 """What the agents send, when they try again, and what counts toward the limit."""
+import json
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -8,7 +9,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from patchtriage import monitor, research
+from patchtriage import monitor, research, watch
 from patchtriage.triage import providers
 from patchtriage.webapp import continuous
 from test_agent_evidence import KEY, NVD, Workspace, agents, model  # noqa: F401 (fixtures)
@@ -228,3 +229,20 @@ def test_a_rejected_run_from_the_page_counts_too(space, clock, model):
     for _ in range(2):
         space.ask("open")
     assert waiting(space) == 0 and step(space)["status"] == "done"
+
+
+def test_only_findings_an_agent_can_help_with_use_the_daily_limit(space, clock, model):  # noqa: F811
+    """Mission and safety impact, or a missing exploit search, are not in public records."""
+    answered = dict(ssvc_inputs=dict(automatable="no"))
+    with monitor.db(space.local) as c:
+        for row in c.execute("SELECT id,raw FROM watched").fetchall():
+            raw = json.loads(row["raw"])
+            raw["ssvc_inputs"].update(answered["ssvc_inputs"])
+            c.execute("UPDATE watched SET raw=? WHERE id=?", (json.dumps(raw), row["id"]))
+        watch.refresh(c, space.feed, "1=1", ())
+    state = continuous.state("w", "/")
+    missing = [set(r["missing"]) for r in state["decisions"] if r["latest"]]
+    assert all(m and not m & {"system_exposure", "automatable"} for m in missing)
+    assert (state["agents"]["waiting"], state["agents"]["yours"]) == (0, 2)
+    assert step(space) == dict(cve=None, status="done") and not model.complete.called
+    assert space.ask("open")["status"] == "ok"  # still possible on request

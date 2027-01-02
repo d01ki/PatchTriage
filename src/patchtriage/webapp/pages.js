@@ -395,6 +395,10 @@ function agentPipeline(data){
  agentLive(a)
  if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.flatMap(i=>[...i.steps].reverse()).find(r=>r.status!=='running')?.status)+'.','notice')
  el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting'+(a.held?' · '+fmt(a.held)+' set aside, next retry '+until(a.retry):''),'num')
+ if(a.yours){
+  const own=el(box,'div',null,'row');el(own,'span',plural(a.yours,'finding')+' only need'+(a.yours===1?'s':'')+' inputs that agents cannot supply, such as mission and safety impact. They use no requests.','quiet')
+  button(own,'Open Assets',()=>navigate('Assets'),{kind:'small'})
+ }
  if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
   idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
  })

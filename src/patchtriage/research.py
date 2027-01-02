@@ -511,14 +511,6 @@ def with_nvd(path, key, records):
     return _with(records,found,at)
 
 
-def activity(path):
-    prepare(path)
-    with db(path) as c:
-        return [dict(r) for r in c.execute(
-            "SELECT research.*, costs.cost_usd FROM research "
-            "LEFT JOIN costs ON costs.run_id=research.id ORDER BY id DESC LIMIT 100")]
-
-
 def investigations(path, limit=50):
     """Requests grouped by investigation, newest first, including reused answers.
 
@@ -551,10 +543,6 @@ def investigations(path, limit=50):
                          cost_usd=str(sum(costs,Decimal(0))) if costs or not paid else None,
                          unknown=len(paid)-len(costs),steps=[{k:s[k] for k in keys} for s in steps]))
     return sorted(view,key=lambda v: v["at"],reverse=True)[:limit]
-
-
-def propose(path, key, records, context=None, provider=None):
-    return attempt(path,key,records,context,provider)[0]
 
 
 def investigate(path, key, records, exposure, provider=None, finding=("","")):

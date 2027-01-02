@@ -22,7 +22,7 @@
 body,.workspace,#monitor,.topbar,dialog{--ui-font:var(--family);--mono-font:var(--family);font:400 var(--size-body)/1.45 var(--family)}
 body{display:block;height:100dvh;overflow:hidden;padding-left:var(--rail);background:var(--canvas);color:var(--text)}
 body :is(button,select,input,textarea){font-family:var(--family);letter-spacing:0}
-.num,.quantity,td{font-variant-numeric:tabular-nums}
+.num,td{font-variant-numeric:tabular-nums}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .quiet{color:var(--secondary)}
 :focus-visible{outline:2px solid var(--purple);outline-offset:2px}

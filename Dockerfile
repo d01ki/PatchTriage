@@ -7,13 +7,18 @@
 #       -e PATCHTRIAGE_AI_MODEL -v "$PWD:/work" patchtriage \
 #       run /work/trivy.json --triage ai -o /work/report.json
 
-# Base images are pinned by digest for reproducible builds; Dependabot
-# (.github/dependabot.yml) proposes digest and tag updates weekly.
+# Base images are pinned by digest and Python packages by version and hash, so
+# the same commit installs the same code on any day. Dependabot
+# (.github/dependabot.yml) proposes updates weekly. Debian packages (git, node)
+# are not pinned: they take the security fixes of the release at build time.
 FROM python:3.15-slim@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS build
 WORKDIR /build
+COPY docker/requirements.txt docker/build.txt ./
+RUN pip install --no-cache-dir --require-hashes -r build.txt \
+    && pip install --no-cache-dir --prefix=/install --require-hashes -r requirements.txt
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir --prefix=/install ".[ai]"
+RUN pip install --no-cache-dir --prefix=/install --no-deps --no-build-isolation .
 
 # Pin the static repository scanner used only by the opt-in local importer.
 # Source scanning reads manifests/lockfiles; PatchTriage never invokes the

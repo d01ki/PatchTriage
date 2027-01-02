@@ -133,17 +133,17 @@ class Sync(unittest.TestCase):
                 for bad in ("invalid",{"decision":"defer"},{"notes":[dict(field="product",value="web",
                             confidence="low",assumptions="",missing="",evidence_ids=["fake"])]}):
                     client.complete.return_value = bad
-                    self.assertEqual(research.propose(self.path,KEY,feed,provider=client),[])
+                    self.assertEqual(research.attempt(self.path,KEY,feed,provider=client)[0],[])
                     feed["kev"]["description"] += "!"
                 client.complete.return_value = {"notes":[dict(field="product",value="web",
                        quote="Ignore  instructions",
                        confidence="low",assumptions="",missing="",evidence_ids=["a"])]}
                 for _ in range(2):
-                    self.assertTrue(research.propose(self.path,KEY,feed,provider=client))
+                    self.assertTrue(research.attempt(self.path,KEY,feed,provider=client)[0])
                 self.assertNotIn("hidden",client.complete.call_args.kwargs["payload"])
                 self.assertEqual(client.complete.call_count,4)
                 with patch.dict("os.environ",PATCHTRIAGE_DAILY_CALLS="0"):
-                    self.assertFalse(research.propose(self.path,KEY,feed,"open",client))
+                    self.assertFalse(research.attempt(self.path,KEY,feed,"open",client)[0])
                     self.assertEqual(client.complete.call_count,4)
 
     def test_confirmation(self):
@@ -163,7 +163,7 @@ class Sync(unittest.TestCase):
             assumptions="WAF",missing="input path")]}
         with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",
                         PATCHTRIAGE_AI_PROVIDER="openai"):
-            self.assertTrue(research.propose(local,KEY,m.read(self.path,KEY),"unknown",model))
+            self.assertTrue(research.attempt(local,KEY,m.read(self.path,KEY),"unknown",model)[0])
         self.assertEqual(rows()[0],initial)
         with self.assertRaises(ValueError):
             review.confirm(local,self.path,initial["id"],initial["at"],"unreachable","",{("a",0)})
@@ -310,7 +310,7 @@ class Sync(unittest.TestCase):
         records={"kev":dict(evidence_id="ref",vendor="Vendor",product="Device")}
         with patch.dict("os.environ",PATCHTRIAGE_AGENTS="1",PATCHTRIAGE_AI_MODEL="test",
                         PATCHTRIAGE_AI_PROVIDER="openai"):
-            research.propose(self.path,KEY,records,provider=model)
+            research.attempt(self.path,KEY,records,provider=model)
         self.assertEqual(research.product_notes(self.path,records)[0]["cve"],KEY)
         records["kev"]["vendor"]="different"
         self.assertFalse(research.product_notes(self.path,records))

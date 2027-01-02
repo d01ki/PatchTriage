@@ -1,14 +1,21 @@
 # Update policy for pinned dependencies: Dependabot opens weekly PRs for the
 # digest-pinned base images and SHA-pinned Actions. CI (including the Docker
-# compose demo) must pass before a bump is merged. Python dependencies are
-# lower bounds in pyproject.toml and resolve to current releases at build
-# time; they are not pinned.
+# compose demo) must pass before a bump is merged. The image installs the exact
+# Python versions of docker/*.txt, updated here in one PR. An install with pip
+# uses the lower bounds in pyproject.toml, which CI tests with current releases.
 version: 2
 updates:
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /docker
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -50,8 +50,8 @@ def test_cost(tmp_path, monkeypatch):
     monkeypatch.setenv("PATCHTRIAGE_OUTPUT_USD_PER_MILLION", "5")
     provider = Mock(usage=(100, 20))
     provider.complete.return_value = {}
-    research.propose(path, KEY, {"kev": {"evidence_id": "a", "description": "d"}}, provider=provider)
-    assert research.activity(path)[0]["cost_usd"] == "0.0003"
+    research.attempt(path, KEY, {"kev": {"evidence_id": "a", "description": "d"}}, provider=provider)
+    assert research.investigations(path)[0]["steps"][0]["cost_usd"] == "0.0003"
 
 
 def test_retry_window():
@@ -69,8 +69,8 @@ def test_old_research_database(tmp_path):
                      cve TEXT, role TEXT, model TEXT, provider TEXT, version TEXT,
                      at TEXT, status TEXT, answer TEXT)""")
         c.execute("INSERT INTO research(id, cve, answer) VALUES(1, ?, '[]')", (KEY,))
-    assert research.activity(path)[0]["cost_usd"] is None
-    assert research.activity(path)[0]["cve"] == KEY
+    assert research.investigations(path)[0]["steps"][0]["cost_usd"] is None
+    assert research.investigations(path)[0]["cve"] == KEY
 
 
 def test_github_and_epss(tmp_path, monkeypatch):

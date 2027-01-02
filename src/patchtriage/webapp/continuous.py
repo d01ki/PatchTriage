@@ -43,13 +43,26 @@ def _queue(c):
               "retry TEXT,failures INTEGER,rejected INTEGER,status TEXT)")
 
 
+def unanswered(rows):
+    """Current findings with unconfirmed inputs: those an agent can propose, and the rest.
+
+    Mission and safety impact are known only to the analyst, and exploitation
+    comes from the collectors. Research for these alone would only use the limit.
+    """
+    rows = [r for r in rows if r["latest"] and r["missing"] and r["editable"]]
+    split = {True:[],False:[]}
+    for row in rows:
+        split[not research.VALUES.keys().isdisjoint(row["missing"])].append(row)
+    return split[True], split[False]
+
+
 def queued(path,local,rows):
     """Findings the agents have not covered, most urgent first, and those set aside.
 
     A finding returns when its version, records, exposure or AI settings change,
     or when its retry time has come.
     """
-    rows = [r for r in rows if r["latest"] and r["missing"] and r["editable"]]
+    rows = unanswered(rows)[0]
     refs, ready, held = evidence_refs(path,local,rows), [], []
     with monitor.db(local) as c:
         _queue(c)
@@ -323,7 +336,7 @@ def state(workspace,url):
         for row in open_:
             row["suggested"] = row["id"] in ready
         queue, held = queued(feed(),local,rows)
-        agents = dict(live(local),waiting=len(queue),held=len(held),retry=min(held,default=""),
+        agents = dict(live(local),waiting=len(queue),yours=len(unanswered(rows)[1]),held=len(held),retry=min(held,default=""),
                       queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
         for row,known in zip(view["items"],research.product_notes_for(local,[r["feeds"] for r in view["items"]])):
             row["knowledge"] = known
