@@ -31,41 +31,21 @@ changes.
 
 ## How it works
 
-```mermaid
-flowchart TB
-  subgraph A["2. Asset management"]
-    SBOM["SBOM, repository<br/>or scan file"] --> ADB[("Assets and context")]
-    ENV["System exposure, mission<br/>and safety impact"] --> ADB
-  end
-  subgraph I["1. Vulnerability intelligence"]
-    SRC["Collectors: KEV, NVD,<br/>EPSS, GitHub and more"] --> VDB[("Vulnerability data")]
-  end
-  subgraph T["3. Risk-based triage"]
-    MATCH["Match packages to CVEs<br/>(OSV.dev or the scan file)"] --> SSVC["SSVC decision table<br/>(fixed, no AI)"]
-    subgraph G["AI agents (optional, off by default)"]
-      IA["Intelligence agent"] -->|checked notes| TA["Triage agent"]
-    end
-    MATCH -.->|unconfirmed inputs| IA
-    TA -.->|quoted suggestions| REVIEW["Analyst review"]
-    REVIEW -->|confirmed values only| SSVC
-    VEX["OpenVEX, build and<br/>route evidence (optional)"] --> APP["Applicability and<br/>reachability"]
-    MATCH --> APP
-    APP -->|exact match, approved| HIST
-    SSVC --> HIST[("Decisions and history")]
-  end
-  ADB --> MATCH
-  VDB -->|latest evidence| SSVC
-  VDB -.->|public records| IA
-  HIST --> UI["PatchTriage console"]
-  ADB --> UI
-  VDB --> UI
-```
+<p align="center">
+  <a href="docs/triage-architecture.svg">
+    <img src="docs/triage-architecture.svg" width="860" alt="Vulnerability and asset intelligence inform applicability and reachability. After evidence validation, SSVC sets the decision and organization policy orders the priority queue.">
+  </a>
+</p>
 
-Collection, matching and the SSVC table work without AI. Dotted lines exist only
-when the agents are on. Agents read public records and suggest inputs with a
-quote; a suggestion changes a decision only after an analyst confirms it. A
-finding leaves the queue only with exact evidence for your build, the approval of
-a person and a review date: see [evidence-aware triage](docs/EVIDENCE.md). See also
+[View full size](docs/triage-architecture.svg) · [Mermaid source](docs/triage-architecture.mmd)
+
+The two agents in purple are optional. Collection, matching and SSVC decisions
+work without AI. An analyst must confirm any AI suggestion before it affects a
+decision. SSVC sets the response category. Organization policy orders findings
+within that category.
+
+A finding leaves the queue only with evidence matching your exact build,
+human approval and a review date: see [evidence-aware triage](docs/EVIDENCE.md). See also
 [what leaves your computer](docs/SECURITY.md#what-leaves-your-computer).
 
 ## Quick start (Windows PowerShell)
