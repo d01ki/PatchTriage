@@ -29,6 +29,40 @@ changes.
 
 </details>
 
+## How it works
+
+```mermaid
+flowchart TB
+  subgraph A["2. Asset management"]
+    SBOM["SBOM, repository<br/>or scan file"] --> ADB[("Assets and context")]
+    ENV["System exposure, mission<br/>and safety impact"] --> ADB
+  end
+  subgraph I["1. Vulnerability intelligence"]
+    SRC["Collectors: KEV, NVD,<br/>EPSS, GitHub and more"] --> VDB[("Vulnerability data")]
+  end
+  subgraph T["3. Risk-based triage"]
+    MATCH["Match packages to CVEs<br/>(OSV.dev or the scan file)"] --> SSVC["SSVC decision table<br/>(fixed, no AI)"]
+    subgraph G["AI agents (optional, off by default)"]
+      IA["Intelligence agent"] -->|checked notes| TA["Triage agent"]
+    end
+    MATCH -.->|unconfirmed inputs| IA
+    TA -.->|quoted suggestions| REVIEW["Analyst review"]
+    REVIEW -->|confirmed values only| SSVC
+    SSVC --> HIST[("Decisions and history")]
+  end
+  ADB --> MATCH
+  VDB -->|latest evidence| SSVC
+  VDB -.->|public records| IA
+  HIST --> UI["PatchTriage console"]
+  ADB --> UI
+  VDB --> UI
+```
+
+Collection, matching and the SSVC table work without AI. Dotted lines exist only
+when the agents are on. Agents read public records and suggest inputs with a
+quote; a suggestion changes a decision only after an analyst confirms it. See
+[what leaves your computer](docs/SECURITY.md#what-leaves-your-computer).
+
 ## Quick start (Windows PowerShell)
 
 You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and
