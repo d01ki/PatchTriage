@@ -35,3 +35,10 @@ def test_the_image_pins_every_dependency_of_the_package():
 def test_the_dockerfile_installs_only_from_the_lock_files():
     commands = re.findall(r"pip install [^&\n]*", re.sub(r"^#.*$", "", (ROOT / "Dockerfile").read_text(encoding="utf-8"), flags=re.M))
     assert commands and all("--require-hashes" in c or "--no-deps --no-build-isolation" in c for c in commands)
+
+
+def test_updates_change_the_lock_and_not_the_ranges():
+    command = re.findall(r"pip-compile [^&\"]*", (ROOT / "docker/requirements.in").read_text(encoding="utf-8"))
+    assert len(command) == 2 and all("--upgrade" in c for c in command)  # else the old versions stay
+    updates = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8").split("- package-ecosystem: ")
+    assert "versioning-strategy: increase-if-necessary" in next(u for u in updates if u.startswith("pip"))

@@ -13,6 +13,8 @@ updates:
     directory: /docker
     schedule:
       interval: weekly
+    # Change only the lock files: the ranges must stay equal to pyproject.toml.
+    versioning-strategy: increase-if-necessary
     groups:
       python:
         patterns: ["*"]
