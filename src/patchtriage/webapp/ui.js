@@ -154,7 +154,8 @@ function table(parent,columns,rows,draw,open){
  return t
 }
 function idButton(parent,text,fn){
- const b=el(parent,'button',text,'id-link')
+ // Identifiers are monospaced; asset and package names are not.
+ const b=el(parent,'button',text,/^(CVE|GHSA|OSV)-/i.test(text)?'id-link cve':'id-link')
  b.type='button'
  b.onclick=e=>{e.stopPropagation?.();fn()}
  return b

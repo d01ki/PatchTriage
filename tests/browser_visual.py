@@ -91,6 +91,43 @@ def overview(page, url):
     expect(page.locator(".point")).to_have_count(5)
 
 
+# Role: selector, family, weight, size, tracking in em. Values of webapp/typography.css.
+TYPE = {
+    "": [(".wordmark", "Outfit", 700, 24, -.04), ("#monitor h1", "Outfit", 600, 32, -.03),
+         ("#monitor h2", "Outfit", 500, 20, -.02), (".metric-title", "Outfit", 500, 16, -.01),
+         (".topbar nav button", "Inter", 500, 14, 0), (".metric-value", "Inter", 500, 36, -.03),
+         (".ring-label strong", "Inter", 500, 36, -.03), ("#monitor th", "Inter", 500, 13, 0),
+         ("#monitor td", "Inter", 400, 14, 0), ("#monitor .btn.run", "Inter", 500, 14, 0),
+         ("#monitor .badge", "Inter", 500, 12, 0), (".id-link", "JetBrains Mono", 500, 13, -.02),
+         (".gridline span", "Inter", 400, 12, 0), (".tick", "Inter", 400, 12, 0), (".legend", "Inter", 400, 13, 0)],
+    "vulnerability?cve=CVE-2026-48102": [
+        ("#monitor h1", "Outfit", 600, 32, -.03), ("#monitor code", "JetBrains Mono", 400, 13, 0),
+        (".point strong", "Outfit", 500, 16, -.01), (".facts dd span", "Inter", 400, 14, 0)],
+    "assets": [
+        ("#assets-header h1", "Outfit", 600, 32, -.03), (".targetname", "Outfit", 500, 16, -.01),
+        (".targetmeta", "Inter", 400, 13, 0), (".kpi .value", "Inter", 500, 36, -.03),
+        (".dropzone strong", "Outfit", 500, 16, -.01), (".workspace .btn", "Inter", 500, 14, 0)],
+}
+COMPUTED = """e => { const s = getComputedStyle(e); return [s.fontFamily.split(',')[0].replaceAll('"', ''),
+ +s.fontWeight, parseFloat(s.fontSize), parseFloat(s.letterSpacing) || 0, s.fontVariantNumeric] }"""
+LOADED = "[...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replaceAll('\"', ''))"
+
+
+def typography(page, url):
+    """The bundled fonts really load, and each role has its specified style."""
+    fetched = set()
+    page.on("response", lambda r: "/fonts/" in r.url and fetched.add((r.status, r.url.rsplit("/", 1)[1])))
+    for path, roles in TYPE.items():
+        ready(page, url + path)
+        page.evaluate("document.fonts.ready.then(() => null)")
+        for selector, family, weight, size, em in roles:
+            got = page.locator(selector).first.evaluate(COMPUTED)
+            assert got[:3] == [family, weight, size] and abs(got[3] - em * size) < .01, (path, selector, got)
+            assert got[4] == "tabular-nums", (path, selector, got)
+        assert {"Outfit", "Inter"} <= set(page.evaluate(LOADED)) <= {"Outfit", "Inter", "JetBrains Mono"}
+    assert fetched == {(200, "Outfit.woff2"), (200, "Inter.woff2"), (200, "JetBrainsMono.woff2")}, fetched
+
+
 def states(page, url, shot):
     """A new browser session: no asset yet, a failed server and a hostile address."""
     ready(page, url)
@@ -159,6 +196,8 @@ def main():
                 for size in DESKTOP + SMALL:
                     layout(tab(size), url, shot)
                     print("layout", *size, "OK", flush=True)
+                typography(tab(DESKTOP[0]), url)
+                print("typography OK", flush=True)
                 overview(tab(DESKTOP[0]), url)
                 print("overview interactions OK", flush=True)
                 for size in DESKTOP:

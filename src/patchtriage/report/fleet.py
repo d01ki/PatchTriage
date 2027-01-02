@@ -11,6 +11,8 @@ from __future__ import annotations
 import html as _html
 from typing import Any
 
+from .fonts import font_css
+
 _PRI_COLOR = {"P1": "#DC2626", "P2": "#D97706", "P3": "#2563EB", "P4": "#6B7280"}
 _OUTCOME_LABEL = {
     "immediate": ("Immediate", "#DC2626"),
@@ -50,11 +52,11 @@ def _queue_rows(queue: list[dict]) -> str:
             versions = (f"{_esc(entry.get('installed_version') or '?')} → "
                         f"{_esc(entry.get('target_version') or '?')}")
         kev = int(entry.get("kev_count") or 0)
-        kev_cell = (f'<span style="color:#DC2626;font-weight:700">{kev}</span>'
+        kev_cell = (f'<span style="color:#DC2626;font-weight:500">{kev}</span>'
                     if kev else "—")
         rows.append(
             "<tr>"
-            f'<td><span style="color:{color};font-weight:700">{outcome}</span>'
+            f'<td><span style="color:{color};font-weight:500">{outcome}</span>'
             f' <span style="color:#6B7280">({_esc(entry.get("deadline_days"))}d)'
             "</span></td>"
             f"<td>{_esc(entry.get('target_name'))}</td>"
@@ -72,7 +74,7 @@ def _target_rows(targets: list[dict]) -> str:
     for row in targets:
         outcomes = row.get("outcomes") or {}
         chips = " ".join(
-            f'<span style="color:{color};font-weight:650">'
+            f'<span style="color:{color};font-weight:500">'
             f"{int(outcomes.get(key) or 0)}</span>"
             for key, (_label, color) in _OUTCOME_LABEL.items()
         ) if row.get("assessed") else "—"
@@ -116,22 +118,21 @@ def render_fleet_html(rollup: dict[str, Any],
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_esc(title)}</title>
-<style>
-  body {{ font: 15px/1.5 system-ui, sans-serif; color:#111827; margin:0;
+<style>{font_css()}
+  body {{ font:var(--type-body); color:#111827; margin:0;
          background:#F9FAFB; }}
   main {{ max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }}
-  h1 {{ font-size: 24px; margin: 0 0 4px; }}
-  h2 {{ font-size: 17px; margin: 34px 0 10px; }}
+  h1 {{ margin: 0 0 4px; }}
+  h2 {{ margin: 34px 0 10px; }}
   .meta {{ color:#6B7280; margin-bottom: 22px; }}
   .cards {{ display:flex; gap:12px; flex-wrap:wrap; }}
   .card {{ background:#fff; border:1px solid #E5E7EB; border-radius:8px;
            padding:14px 18px; min-width:130px; }}
-  .card .v {{ font-size:26px; font-weight:750; }}
+  .card .v {{ font:var(--type-kpi); letter-spacing:var(--track-kpi); }}
   .card .l {{ color:#6B7280; font-size:13px; }}
   table {{ width:100%; border-collapse:collapse; background:#fff;
            border:1px solid #E5E7EB; border-radius:8px; overflow:hidden; }}
-  th {{ text-align:left; font-size:12px; text-transform:uppercase;
-        letter-spacing:.04em; color:#6B7280; padding:9px 12px;
+  th {{ text-align:left; font:var(--type-table-head); color:#6B7280; padding:9px 12px;
         border-bottom:1px solid #E5E7EB; background:#F3F4F6; }}
   td {{ padding:9px 12px; border-bottom:1px solid #F3F4F6;
         vertical-align:top; }}

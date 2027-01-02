@@ -447,7 +447,7 @@ function treeSvg(path,width=1000){
   const clip=(v,n)=>{v=String(v||"");return v.length>n?v.slice(0,n-1)+"…":v;};
   // The selected edge draws in once per column so a new finding reads left to right.
   const onEdge=level=>` pathLength="1" style="--step:${level}"`;
-  nodes+=`<g class="node root"><rect x="${colX[0]}" y="${prev.y-28}" width="${rootW}" height="56" rx="8"></rect><text class="cve" x="${colX[0]+14}" y="${prev.y-4}">${esc(clip(path.vuln_id,Math.floor((rootW-24)/7.3)))}</text><text class="asset" x="${colX[0]+14}" y="${prev.y+15}">${esc(clip(path.asset,Math.floor((rootW-24)/8)))}</text><title>${esc(path.asset)} · ${esc(path.package)} ${esc(path.version)} · ${esc(path.vuln_id)}</title></g>`;
+  nodes+=`<g class="node root"><rect x="${colX[0]}" y="${prev.y-28}" width="${rootW}" height="56" rx="8"></rect><text class="cve" x="${colX[0]+14}" y="${prev.y-4}">${esc(clip(path.vuln_id,Math.floor((rootW-24)/7.6)))}</text><text class="asset" x="${colX[0]+14}" y="${prev.y+15}">${esc(clip(path.asset,Math.floor((rootW-24)/8)))}</text><title>${esc(path.asset)} · ${esc(path.package)} ${esc(path.version)} · ${esc(path.vuln_id)}</title></g>`;
   const heads=["Finding","Exploitation","System Exposure","Automatable","Human Impact","SSVC outcome"].map((h,i)=>`<text class="colhead" x="${colX[i]+(i?nodeW/2:14)}" y="22" text-anchor="${i?"middle":"start"}">${h}</text>`).join("");
   let hiYs=[];
   TREE_LEVELS.forEach(([key,,values],level)=>{
@@ -711,9 +711,9 @@ async function refreshFleet(){
     if(key!==fleetKey)return;  // a newer refresh owns the bar
     if((fleet.targets_assessed||0)<2){bar.hidden=true;return;}
     const o=fleet.outcomes||{};
-    const queue=(fleet.queue||[]).slice(0,3).map(entry=>`<div class="hint">&#8227; <b>${esc(entry.outcome_label||"")}</b> — ${esc(entry.target_name||"")}: ${esc(entry.summary||"")}${entry.kev_count?` <span style="color:var(--c-immediate);font-weight:700">KEV×${entry.kev_count}</span>`:""}</div>`).join("");
+    const queue=(fleet.queue||[]).slice(0,3).map(entry=>`<div class="hint">&#8227; <b>${esc(entry.outcome_label||"")}</b> — ${esc(entry.target_name||"")}: ${esc(entry.summary||"")}${entry.kev_count?` <span style="color:var(--c-immediate);font-weight:500">KEV×${entry.kev_count}</span>`:""}</div>`).join("");
     bar.innerHTML=`<summary>Fleet view — ${fleet.targets_assessed}/${fleet.targets_total} targets assessed · ${fleet.findings_total} findings</summary>`+
-      `<span style="color:var(--c-immediate);font-weight:700">${o.immediate||0} Immediate</span> · <span style="color:var(--c-outofcycle);font-weight:650">${o.out_of_cycle||0} Out-of-Cycle</span> · ${o.scheduled||0} Scheduled · ${o.defer||0} Defer · ${fleet.kev_total||0} on KEV`+
+      `<span style="color:var(--c-immediate);font-weight:500">${o.immediate||0} Immediate</span> · <span style="color:var(--c-outofcycle);font-weight:500">${o.out_of_cycle||0} Out-of-Cycle</span> · ${o.scheduled||0} Scheduled · ${o.defer||0} Defer · ${fleet.kev_total||0} on KEV`+
       `${fleet.coverage_incomplete_targets?` · <span style="color:var(--c-outofcycle)">${fleet.coverage_incomplete_targets} with bounded coverage</span>`:""}${queue?`<div style="margin-top:6px">${queue}</div>`:""}`;
     bar.hidden=false;
   }catch(error){if(key===fleetKey){bar.hidden=true;fleetKey="";}}
@@ -1060,7 +1060,8 @@ boot().catch(showBootError);
 
 INDEX_HTML = (
     _TEMPLATE
-    .replace("__STYLE__", (files(__package__) / "page.css").read_text(encoding="utf-8"))
+    .replace("__STYLE__", "".join((files(__package__) / name).read_text(encoding="utf-8")
+                                   for name in ("typography.css", "page.css")))
     .replace("__SSVC_LABELS__", json.dumps(_decision_point_labels()))
     .replace("__HUMAN_IMPACT__", json.dumps(_human_impact_matrix()))
 )

@@ -2,6 +2,8 @@
 import json
 from html import escape
 
+from .fonts import font_css
+
 KEEP = ("id", "cve", "target", "package", "version", "component_purl", "product", "deployment", "decision", "path", "tree", "kev",
         "poc", "reach", "code_path", "evidence", "exposure", "review", "missing", "policy", "applicability", "reachability",
         "conflicts", "due", "overdue", "at", "rank", "points")
@@ -50,17 +52,17 @@ def _finding(row, changes):
 def render_html(data):
     queue = sorted((r for r in data["rows"] if not r["excluded"]), key=lambda r: r["rank"])
     out = "".join(
-        f"<tr><td>{_e(d['cve'])}</td><td>{_e(d['target'])}</td><td>{_e(d['package'])} {_e(d['version'])}</td>"
+        f"<tr><td class=\"cve\">{_e(d['cve'])}</td><td>{_e(d['target'])}</td><td>{_e(d['package'])} {_e(d['version'])}</td>"
         f"<td>{_e('Not affected' if d['status'] == 'not_affected' else 'Fixed')}</td>"
         f"<td>{_e(d['evidence'])}<br>{_e('; '.join(b['issuer'] + ': ' + b['text'] for b in d['basis']['candidates']))}</td>"
         f"<td>{_e(d['approver'])}, {_e(d['at'][:10])}</td><td>{_e(d['expires'][:10])}</td>"
         f"<td>{_e(d['state'].replace('_', ' '))}<br>{_e('; '.join(d['why']))}</td></tr>" for d in data["excluded"])
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>PatchTriage evidence report</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>body{{font:14px/1.5 system-ui,sans-serif;color:#1b1f33;max-width:1100px;margin:32px auto;padding:0 20px}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">
+<style>{font_css()}body{{color:#1b1f33;max-width:1100px;margin:32px auto;padding:0 20px}}
 section{{border-top:1px solid #e3e6ee;padding:12px 0}}table{{border-collapse:collapse;width:100%}}
 td,th{{border:1px solid #e3e6ee;padding:6px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}}th{{background:#edf0f8}}
-h1{{color:#4e12e2}}small{{color:#5a6178}}</style></head><body><h1>PatchTriage evidence report</h1>
+h1{{color:#4e12e2}}small{{color:#5a6178;font:var(--type-description);letter-spacing:normal}}.cve{{font:var(--type-cve);letter-spacing:var(--track-cve);white-space:nowrap}}</style></head><body><h1>PatchTriage evidence report</h1>
 <p>Created {_e(data['at'][:16])} UTC · {len(queue)} findings in the queue. Assessment based on the evidence provided.</p>
 {''.join(_finding(r, data['changes'].get(r['id'], [])) for r in queue) or '<p>No findings in the queue.</p>'}
 <h2>Exclusion history</h2>{'<table><tr><th>CVE</th><th>Asset</th><th>Component</th><th>Result</th><th>Evidence</th><th>Approved</th><th>Review by</th><th>State</th></tr>' + out + '</table>' if out else '<p>Nothing was excluded.</p>'}

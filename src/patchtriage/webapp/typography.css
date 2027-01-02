@@ -1,0 +1,42 @@
+/* Typography: the only place that defines fonts, sizes, weights and tracking.
+   Shared by the console, the hosted page and the HTML reports. */
+@font-face{font-family:"Outfit";src:url("/fonts/Outfit.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("/fonts/Inter.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url("/fonts/JetBrainsMono.woff2") format("woff2");font-weight:100 800;font-style:normal;font-display:swap}
+:root{
+ /* Japanese text uses an installed font; the bundled faces hold Latin only. */
+ --japanese:'Noto Sans JP','Hiragino Sans','Yu Gothic UI',Meiryo;
+ --font-brand:'Outfit',sans-serif;
+ --font-heading:'Outfit','Inter',var(--japanese),sans-serif;
+ --font-body:'Inter',var(--japanese),sans-serif;
+ --font-mono:'JetBrains Mono',var(--japanese),monospace;
+ --size-page:32px;--size-section:20px;--size-card:16px;--size-body:14px;--size-description:13px;--size-kpi:36px;
+ /* weight size/line family, one per role */
+ --type-logo:700 24px/1 var(--font-brand);
+ --type-page:600 var(--size-page)/1.25 var(--font-heading);
+ --type-section:500 var(--size-section)/1.3 var(--font-heading);
+ --type-card:500 var(--size-card)/1.35 var(--font-heading);
+ --type-menu:500 14px/1.4 var(--font-body);
+ --type-body:400 var(--size-body)/1.5 var(--font-body);
+ --type-description:400 var(--size-description)/1.5 var(--font-body);
+ --type-kpi:500 var(--size-kpi)/1.2 var(--font-body);
+ --type-table-head:500 13px/1.4 var(--font-body);
+ --type-table:400 14px/1.45 var(--font-body);
+ --type-button:500 14px/1.3 var(--font-body);
+ --type-badge:500 12px/1.3 var(--font-body);
+ --type-cve:500 13px/1.4 var(--font-mono);
+ --type-code:400 13px/1.5 var(--font-mono);
+ --track-logo:-.04em;--track-page:-.03em;--track-section:-.02em;--track-card:-.01em;--track-kpi:-.03em;--track-cve:-.02em;
+}
+body{font:var(--type-body);-webkit-font-smoothing:antialiased}
+/* The font shorthand resets this, so it cannot be left to inheritance. */
+body,body *{font-variant-numeric:tabular-nums!important}
+button,input,select,textarea{font:inherit;letter-spacing:inherit}
+select{text-overflow:ellipsis}
+:where(h1,h2,h3,h4){font-family:var(--font-heading);font-weight:500}
+:where(h1){font:var(--type-page);letter-spacing:var(--track-page)}
+:where(h2){font:var(--type-section);letter-spacing:var(--track-section)}
+:where(h3,h4){font:var(--type-card);letter-spacing:var(--track-card)}
+:where(b,strong){font-weight:500}
+:where(th){font:var(--type-table-head)}
+:where(code){font:var(--type-code)}
