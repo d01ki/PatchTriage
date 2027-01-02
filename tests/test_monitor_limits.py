@@ -50,7 +50,7 @@ def test_cost(tmp_path, monkeypatch):
     monkeypatch.setenv("PATCHTRIAGE_OUTPUT_USD_PER_MILLION", "5")
     provider = Mock(usage=(100, 20))
     provider.complete.return_value = {}
-    research.propose(path, KEY, {"kev": {"evidence_id": "a"}}, provider=provider)
+    research.propose(path, KEY, {"kev": {"evidence_id": "a", "description": "d"}}, provider=provider)
     assert research.activity(path)[0]["cost_usd"] == "0.0003"
 
 

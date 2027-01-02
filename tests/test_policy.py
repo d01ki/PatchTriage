@@ -176,7 +176,7 @@ def test_failed_answers_stop_after_two_attempts(tmp_path, monkeypatch):
     for key, value in (("AGENTS", "1"), ("AI_PROVIDER", "openai"), ("AI_MODEL", "test"), ("DAILY_CALLS", "bad")):
         monkeypatch.setenv("PATCHTRIAGE_" + key, value)
     path, model = tmp_path / "w.db", Mock(usage=None)
-    model.complete.side_effect = TimeoutError
+    model.complete.side_effect = RuntimeError
     assert research.propose(path, "CVE-2026-1000", RECORD, "open", model) == [] and not model.complete.called
     monkeypatch.setenv("PATCHTRIAGE_DAILY_CALLS", "10")
     for _ in range(4):
@@ -202,17 +202,16 @@ def test_automatic_agent_picks_the_most_urgent_and_never_decides(tmp_path, monke
     def answer(path, key, *_, **__):
         return ([{}], "ok") if key == "CVE-2026-2000" else ([], "ValueError")
     monkeypatch.setattr(research, "investigate", answer)
-    failures = {}
     monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
-    assert continuous.assist(feed, local, [target], failures) == "CVE-2026-2000" and not failures
+    assert continuous.assist(feed, local, [target]) == "CVE-2026-2000"
     with monitor.db(local) as c:
-        c.execute("DELETE FROM processed")
+        c.execute("DELETE FROM queue")
     monkeypatch.setattr(research, "investigate", lambda *_, **__: ([], "budget"))
     monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
-    assert continuous.assist(feed, local, [target], failures) is None and not failures
+    assert continuous.assist(feed, local, [target]) is None
     monkeypatch.setattr(research, "remaining", lambda _: 5)
     monkeypatch.setattr(research, "investigate", answer)
-    picked = [continuous.assist(feed, local, [target], failures) for _ in range(4)]
+    picked = [continuous.assist(feed, local, [target]) for _ in range(4)]
     assert picked == ["CVE-2026-2000", "CVE-2026-1000", "CVE-2026-1000", None]
     assert review.project(local, watch.timeline(local, [target])) == before
 
@@ -319,15 +318,13 @@ def test_a_failed_lookup_does_not_block_the_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(research, "with_nvd", lookup)
     monkeypatch.setattr(research, "remaining", lambda _: 5)
     monkeypatch.setattr(research, "investigate", lambda path, cve, *_, **__: ([{"field": "x"}], "ok"))
-    with monitor.db(tmp_path / "w.db") as c:
-        c.execute("CREATE TABLE processed(id TEXT PRIMARY KEY, at TEXT)")
     monkeypatch.setattr(continuous, "waiting", lambda *_: rows)
     monkeypatch.setattr(continuous.watch, "timeline", lambda *_: [])
     monkeypatch.setattr(continuous.review, "project", lambda *_: [])
-    assert continuous.advance(feed, tmp_path / "w.db", [], {})["cve"] == "CVE-2026-1000"
+    assert continuous.advance(feed, tmp_path / "w.db", [])["cve"] == "CVE-2026-1000"
     assert lookup.call_count == 1
     rows.pop()
-    assert continuous.advance(feed, tmp_path / "w.db", [], {}) == dict(cve=None, status="lookup_failed")
+    assert continuous.advance(feed, tmp_path / "w.db", []) == dict(cve=None, status="lookup_failed")
 
 
 @pytest.mark.parametrize("answer,detail", [
@@ -364,14 +361,13 @@ def test_a_provider_error_pauses_the_queue_and_keeps_the_finding(tmp_path, agent
     watch.capture(local, feed, target, [finding("")])
     model = Mock(usage=None)
     model.complete.side_effect = Refused
-    monkeypatch.setattr("patchtriage.triage.providers.make_provider", lambda *_: model)
+    monkeypatch.setattr("patchtriage.triage.providers.make_provider", lambda *_, **__: model)
     assert not research.paused(local)
-    failures = {}
     for _ in range(3):  # more often than one finding may fail
-        assert continuous.advance(feed, local, [target], failures)["status"] == "HTTP 401"
-    assert research.paused(local) and not failures
+        assert continuous.advance(feed, local, [target])["status"] == "HTTP 401"
+    assert research.paused(local)
     rows = review.project(local, watch.timeline(local, [target]))
-    assert len(continuous.waiting(local, rows)) == 1
+    assert len(continuous.waiting(feed, local, rows)) == 1
     # A restart, which a new key needs, ends the pause.
     monkeypatch.setattr(research, "_STARTED", "9999")
     assert not research.paused(local)

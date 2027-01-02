@@ -838,7 +838,14 @@ Findings with a checked suggestion carry an **AI note** mark in Triage.
 - A rejected key, a rate limit or an outage pauses automatic research for 5
   minutes, doubling up to 6 hours. The findings stay in the queue. A restart ends
   the pause, so a corrected key works at once.
-- Two rejected answers set a finding aside until its evidence changes.
+  A timeout or a lost connection counts as an outage, not as a rejected answer.
+- Two rejected answers set a finding aside until the next UTC day, then it comes
+  after the others. A CVE without text in NVD is asked for again after a day. New
+  evidence or a changed asset brings a finding back at once. This survives a restart.
+- One request of the daily limit is one request to the provider. PatchTriage turns
+  off the automatic retries of the client library here.
+- **Suggest assessment** on a vulnerability page counts for the queue as well.
+  **Research product** does not, because it answers nothing about your asset.
 - **Test connection** in Settings checks the key and the model without a paid
   request.
 - Small local models work, but many of their notes are rejected or of little use.

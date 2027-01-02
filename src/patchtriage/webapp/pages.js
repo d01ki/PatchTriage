@@ -243,7 +243,7 @@ function intelligenceCard(parent,data){
  }
 }
 // Why a request gave no suggestion, in words the user can act on.
-const agentReasons={off:'AI agents are off',changed:'The asset or its evidence has changed. Reload the page',no_records:'NVD has no record of this CVE yet',lookup_failed:'The NVD record could not be read. Try again in a minute',
+const agentReasons={off:'AI agents are off',changed:'The asset or its evidence has changed. Reload the page',no_records:'NVD has no record of this CVE yet. It is asked again after a day',scores_only:'Only scores or links are published, with no text to research. NVD is asked again after a day',lookup_failed:'The NVD record could not be read. Try again in a minute',
  not_configured:'The AI provider is not configured completely. See Settings',budget:'The daily request limit is reached',
  running:'A request for this finding is already running',repeated:'Two answers were rejected today. It is tried again tomorrow',
  done:'No finding is waiting for research',ValueError:'Rejected: the answer did not quote its evidence',
@@ -342,7 +342,7 @@ function agentPipeline(data){
  agentView={cards,line,scope,notes:data.decisions.filter(r=>r.suggested).length}
  agentLive(a)
  if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.find(r=>r.status!=='running')?.status)+'.','notice')
- el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting','num')
+ el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting'+(a.held?' · '+fmt(a.held)+' set aside, next retry '+until(a.retry):''),'num')
  if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
   idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
  })

@@ -21,9 +21,9 @@ PROMPT = "5"
 ATTEMPTS = 2  # per input and UTC day, so one timeout does not block a finding
 STALLED = timedelta(minutes=15)  # longer than any provider timeout
 # The provider is at fault, not the finding: key, model, limit or connection.
-OUTAGE = re.compile(r"HTTP (?:401|402|403|404|408|409|429|5\d\d)|ConnectError|ConnectTimeout|"
-                    r"APIConnectionError")
-STOPPED = {"off","no_records","not_configured","running","budget"}  # nothing was sent
+OUTAGE = re.compile(r"HTTP (?:401|402|403|404|408|409|429|5\d\d)|ConnectError|Timeout|"
+                    r"ConnectTimeout|ReadTimeout|TimeoutError|APITimeoutError|APIConnectionError")
+STOPPED = {"off","no_records","scores_only","not_configured","running","budget"}  # nothing was sent
 _STARTED = datetime.now(UTC).isoformat()  # a restart may bring a corrected key
 LOOKUP_DAYS = 7
 SOURCES = ("kev","nvd","github","cve")  # the collected records that agents read
@@ -386,6 +386,17 @@ def _with(records, found):
     return dict(records,nvd=dict(found,evidence_id=digest(body))) if found else records
 
 
+def usable(records):
+    """Whether a record has text that an agent can read and quote."""
+    return any(records[k].get(f) for k in SOURCES if k in records and not records[k].get("expired")
+               for f in ("title","description","product"))
+
+
+def absent(records):
+    """Why nothing is sent: no record at all, or only scores and links."""
+    return "scores_only" if records else "no_records"
+
+
 def known(path, key, records):
     """Records including an earlier NVD lookup, so a page can show what notes cite.
 
@@ -450,7 +461,7 @@ def attempt(path, key, records, context=None, provider=None, finding=("",""), no
 def _step(path, key, records, context, provider, finding, notes, inv):
     """A request with its place in an investigation, also when an answer is reused."""
     answer, status, run, reused = _request(path,key,records,context,provider,notes)
-    if status in ("off","no_records","not_configured","running"):
+    if status in STOPPED-{"budget"}:
         return answer, status, inv
     role = "intelligence" if context is None else "triage"
     with db(path) as c:
@@ -464,8 +475,16 @@ def _step(path, key, records, context, provider, finding, notes, inv):
 
 
 def _failure(exc):
+    """One name for the same problem, whichever client library raised it."""
     code = getattr(exc,"status_code",None) or getattr(getattr(exc,"response",None),"status_code",None)
-    return f"HTTP {code}" if type(code) is int else type(exc).__name__
+    if type(code) is int:
+        return f"HTTP {code}"
+    kinds = {t.__name__ for t in type(exc).__mro__}
+    if kinds & {"TimeoutException","TimeoutError","APITimeoutError"}:
+        return "Timeout"
+    if kinds & {"TransportError","ConnectionError","APIConnectionError"}:
+        return "ConnectError"
+    return type(exc).__name__
 
 
 def _request(path, key, records, context, provider, notes):
@@ -477,8 +496,8 @@ def _request(path, key, records, context, provider, notes):
     sources = {r["evidence_id"]:{k:str(v)[:1500] for k,v in r.items()
                if k in ("product","vendor","title","description","added","alias","cvss","vector","cwes")}
                for name,r in records.items() if name in SOURCES and not r.get("expired")}
-    if not sources:
-        return [], "no_records", None, False
+    if not usable(records):
+        return [], absent(records), None, False
     nvd = records.get("nvd",{})
     kind = policy.classify(nvd.get("vector",""),nvd.get("cwes",[]))
     metrics = {s["field"]:s for s in policy.suggestions(nvd.get("vector",""),kind["key"])}
@@ -500,11 +519,12 @@ def _request(path, key, records, context, provider, notes):
                           "ORDER BY id DESC LIMIT 1",(fp,)).fetchone()
         if prior:
             return json.loads(prior["answer"]), "ok", prior["id"], True
-        failed = c.execute("SELECT status,at FROM research WHERE fingerprint=? AND at>=? "
-                           "AND status!='ok'",(fp,day[:10])).fetchall()
-        recent = (now()-STALLED).isoformat()
-        if any(r["status"]=="running" and r["at"]>=recent for r in failed):
+        # By age and not by date, so a request over midnight is not sent twice.
+        if c.execute("SELECT 1 FROM research WHERE fingerprint=? AND status='running' AND at>=?",
+                     (fp,(now()-STALLED).isoformat())).fetchone():
             return [], "running", None, False
+        failed = c.execute("SELECT status FROM research WHERE fingerprint=? AND at>=? "
+                           "AND status!='ok'",(fp,day[:10])).fetchall()
         if sum(not OUTAGE.fullmatch(r["status"]) for r in failed) >= ATTEMPTS:
             return [], "repeated", None, False
         if c.execute("SELECT count(*) FROM research WHERE at>=?",(day[:10],)).fetchone()[0] >= limit:
@@ -531,7 +551,7 @@ def _request(path, key, records, context, provider, notes):
         if role=="triage":
             # The first agent describes facts only. Small models quote the criteria as evidence.
             prompt += "\nThe criteria below are instructions, not evidence. Never quote them.\n"+policy.prompt()
-        client = provider or make_provider(name)
+        client = provider or make_provider(name,single=True)
         raw = client.complete(
             model=model,system_prompt=prompt,payload=dump(payload),
             tool=dict(name="record_notes",description="Return provisional evidence",

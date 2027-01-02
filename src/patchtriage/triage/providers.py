@@ -122,7 +122,12 @@ def has_ai_configuration() -> bool:
         return False
 
 
-def _anthropic_client():
+# Monitor agents count requests against a daily limit, so one call must be one
+# request. They wait and try again on their own.
+AGENT_TIMEOUT = 600
+
+
+def _anthropic_client(**options):
     try:
         import anthropic
     except ImportError as exc:
@@ -131,7 +136,7 @@ def _anthropic_client():
             "pip install 'patchtriage[anthropic]'"
         ) from exc
     try:
-        return anthropic.Anthropic()
+        return anthropic.Anthropic(**options)
     except Exception as exc:
         raise RuntimeError(
             "Could not create an Anthropic client. Set ANTHROPIC_API_KEY and "
@@ -227,7 +232,8 @@ class OpenAICompatibleProvider:
     name = "openai-compatible"
 
     def __init__(self, *, api_key: str | None = None,
-                 base_url: str | None = None, client=None):
+                 base_url: str | None = None, client=None,
+                 timeout: float | None = None):
         configured_name = (
             os.environ.get("PATCHTRIAGE_AI_PROVIDER", "").strip().lower()
         )
@@ -253,7 +259,7 @@ class OpenAICompatibleProvider:
             )
         # A model on the user's own computer can need minutes for one answer.
         self.client = client or httpx.Client(
-            timeout=60 if self.base_url == OPENAI_DEFAULT_BASE_URL else 300)
+            timeout=min(timeout or 300, 60 if self.base_url == OPENAI_DEFAULT_BASE_URL else 300))
 
     def check(self, model: str) -> None:
         """Confirm the key and the model without a paid request."""
@@ -344,10 +350,11 @@ def check_provider() -> dict:
 
 
 def make_provider(name: str | None = None, *,
-                  base_url: str | None = None) -> AIProvider:
+                  base_url: str | None = None, single: bool = False) -> AIProvider:
+    """``single`` turns off the retries of an SDK."""
     resolved = resolve_provider_name(name)
     if resolved == "anthropic":
-        return AnthropicProvider()
+        return AnthropicProvider(_anthropic_client(max_retries=0, timeout=AGENT_TIMEOUT) if single else None)
     if name and name.strip().lower() == "ollama" and not base_url:
         base_url = OLLAMA_DEFAULT_BASE_URL
-    return OpenAICompatibleProvider(base_url=base_url)
+    return OpenAICompatibleProvider(base_url=base_url, timeout=AGENT_TIMEOUT if single else None)

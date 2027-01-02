@@ -101,7 +101,7 @@ def suggestions(page, url):
     continuous.register(session, target, [Finding(
         key="s", vuln_id=cve, package={"name": "tool", "version": "1"}, asset={"identifier": "workstation"})])
     with patch.dict("os.environ", PATCHTRIAGE_AGENTS="1", PATCHTRIAGE_AI_PROVIDER="openai",
-                    PATCHTRIAGE_AI_MODEL="test"), patch("patchtriage.triage.providers.make_provider", lambda _: model):
+                    PATCHTRIAGE_AI_MODEL="test"), patch("patchtriage.triage.providers.make_provider", lambda *_, **__: model):
         page.goto(url + "vulnerability?cve=" + cve)
         expect(page.locator(".facts")).to_contain_text(["Local access required"])
         before = page.locator(".route").inner_text()
