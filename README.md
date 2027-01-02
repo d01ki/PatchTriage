@@ -33,9 +33,13 @@ changes.
 
 <p align="center">
   <a href="docs/triage-architecture.svg">
-    <img src="docs/triage-architecture.svg" width="860" alt="Vulnerability and asset intelligence inform applicability and reachability. After evidence validation, SSVC sets the decision and organization policy orders the priority queue.">
+    <img src="docs/triage-architecture.svg" width="860" alt="Approved exclusions go to history. For other findings, reachability and validated evidence inform SSVC decisions. Organization policy orders findings within each category.">
   </a>
 </p>
+
+The diagram shows the review workflow. PatchTriage can calculate a provisional
+SSVC decision while evidence is still being collected. Reachability can suggest
+a change to System Exposure, which an analyst confirms in Assets.
 
 The two agents in purple are optional. Collection, matching and SSVC decisions
 work without AI. An analyst must confirm any AI suggestion before it affects a

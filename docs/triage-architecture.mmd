@@ -17,15 +17,18 @@ flowchart TB
     C --> H["Applicability Assessment"]
     D --> H
     E --> H
-    H --> I["Reachability Assessment"]
+    G --> H
+    H -->|Not affected / Fixed| O["Exclusion Review"]
+    O -->|Approved| P["Exclusion History"]
+    H -->|Affected / Unknown| I["Reachability Assessment"]
     F --> I
     G --> I
+    I --> K["Evidence Validation"]
     I --> J["Triage Agent"]
-    J --> K["Evidence Validation"]
+    J --> K
     K --> L["SSVC Decision Engine"]
-    K --> M["Organization Policy"]
-    L --> N["Priority Queue"]
-    M --> N
+    L --> M["Organization Policy"]
+    M --> N["Priority Queue"]
 
     style C fill:#ede9fe,stroke:#7c3aed,color:#172554
     style H fill:#fef3c7,stroke:#d97706,color:#172554
@@ -33,3 +36,5 @@ flowchart TB
     style J fill:#ede9fe,stroke:#7c3aed,color:#172554
     style L fill:#dbeafe,stroke:#2563eb,color:#172554
     style N fill:#dcfce7,stroke:#16a34a,color:#172554
+    style O fill:#f1f5f9,stroke:#94a3b8,color:#172554
+    style P fill:#f1f5f9,stroke:#94a3b8,color:#172554

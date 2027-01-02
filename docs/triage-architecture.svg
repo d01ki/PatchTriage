@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="610" viewBox="0 0 860 610" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="645" viewBox="0 0 860 645" role="img" aria-labelledby="title desc">
   <title id="title">PatchTriage architecture</title>
-  <desc id="desc">Threat and asset intelligence inform applicability and reachability. Evidence is validated before SSVC sets the decision and organization policy orders findings within each decision. Both agents are optional.</desc>
+  <desc id="desc">Threat and asset intelligence inform applicability and reachability. Evidence is validated before SSVC sets the decision and organization policy orders findings within each decision. Approved exclusions go to exclusion history. Both agents are optional.</desc>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L6 3.5L0 7Z" fill="#64748b"/></marker>
   </defs>
-  <rect width="860" height="610" rx="16" fill="#ffffff"/>
+  <rect width="860" height="645" rx="16" fill="#ffffff"/>
   <g font-family="Arial,Helvetica,sans-serif" text-anchor="middle" font-size="16" fill="#172554">
     <rect x="12" y="12" width="360" height="152" rx="13" fill="#f5f7fc" stroke="#d5dfef"/>
     <text x="192" y="39" font-size="18" font-weight="bold">Vulnerability Intelligence</text>
@@ -21,40 +21,50 @@
     <rect x="498" y="62" width="72" height="80" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.4"/>
     <text x="534" y="107" font-weight="500">VEX</text>
     <rect x="580" y="62" width="122" height="80" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.4"/>
-    <text x="641" y="97.5" font-weight="500">Network</text>
-    <text x="641" y="116.5" font-weight="500">Architecture</text>
+    <text x="641" y="97.5" font-weight="500">Runtime /</text>
+    <text x="641" y="116.5" font-weight="500">Configuration</text>
     <rect x="712" y="62" width="124" height="80" rx="10" fill="#fff" stroke="#cbd5e1" stroke-width="1.4"/>
-    <text x="774" y="97.5" font-weight="500">Runtime /</text>
-    <text x="774" y="116.5" font-weight="500">Configuration</text>
-    <rect x="293" y="193" width="274" height="41" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
-    <text x="430" y="218.5" font-weight="600">Applicability Assessment</text>
-    <rect x="293" y="259" width="274" height="41" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
-    <text x="430" y="284.5" font-weight="600">Reachability Assessment</text>
-    <rect x="293" y="325" width="274" height="41" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
-    <text x="430" y="350.5" font-weight="600">Triage Agent</text>
-    <rect x="293" y="391" width="274" height="41" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
-    <text x="430" y="416.5" font-weight="600">Evidence Validation</text>
-    <rect x="144" y="475" width="260" height="43" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
-    <text x="274" y="501.5" font-weight="600">SSVC Decision Engine</text>
-    <rect x="456" y="475" width="260" height="43" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
-    <text x="586" y="501.5" font-weight="600">Organization Policy</text>
-    <rect x="314" y="558" width="232" height="41" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
-    <text x="430" y="583.5" font-weight="600">Priority Queue</text>
+    <text x="774" y="97.5" font-weight="500">Network</text>
+    <text x="774" y="116.5" font-weight="500">Architecture</text>
+    <rect x="293" y="204" width="274" height="42" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="430" y="231" font-weight="600">Applicability Assessment</text>
+    <rect x="293" y="300" width="274" height="42" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="430" y="327" font-weight="600">Reachability Assessment</text>
+    <rect x="24" y="300" width="212" height="42" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="130" y="327" font-weight="600">Exclusion Review</text>
+    <rect x="24" y="390" width="212" height="42" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="130" y="417" font-weight="600">Exclusion History</text>
+    <rect x="624" y="348" width="212" height="42" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+    <text x="730" y="375" font-weight="600">Triage Agent</text>
+    <rect x="293" y="390" width="274" height="42" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="430" y="417" font-weight="600">Evidence Validation</text>
+    <rect x="293" y="456" width="274" height="42" rx="10" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="430" y="483" font-weight="600">SSVC Decision Engine</text>
+    <rect x="293" y="522" width="274" height="42" rx="10" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="430" y="549" font-weight="600">Organization Policy</text>
+    <rect x="293" y="588" width="274" height="42" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.4"/>
+    <text x="430" y="615" font-weight="600">Priority Queue</text>
+    <text x="219" y="257" font-size="14" fill="#475569">Not affected / Fixed</text>
+    <text x="512" y="276" font-size="14" fill="#475569">Affected / Unknown</text>
+    <text x="177" y="371" font-size="14" fill="#475569">Approved</text>
   </g>
   <g fill="none" stroke="#64748b" stroke-width="1.55" stroke-linejoin="round" marker-end="url(#arrow)">
     <path d="M106 91V113"/>
     <path d="M278 91V113"/>
-    <path d="M192 152V213H292"/>
-    <path d="M444 142V192"/>
-    <path d="M534 142V192"/>
-    <path d="M641 142V267H568"/>
-    <path d="M774 142V291H568"/>
-    <path d="M430 234V258"/>
-    <path d="M430 300V324"/>
-    <path d="M430 366V390"/>
-    <path d="M366 432V451H274V474"/>
-    <path d="M494 432V451H586V474"/>
-    <path d="M274 518V578H313"/>
-    <path d="M586 518V578H547"/>
+    <path d="M192 152V183H330V203"/>
+    <path d="M444 142V203"/>
+    <path d="M534 142V203"/>
+    <path d="M641 142V225H568"/>
+    <path d="M641 225V307H568"/>
+    <path d="M774 142V322H568"/>
+    <path d="M293 225H130V299"/>
+    <path d="M130 342V389"/>
+    <path d="M430 246V299"/>
+    <path d="M430 342V389"/>
+    <path d="M567 336H730V347"/>
+    <path d="M730 390V411H568"/>
+    <path d="M430 432V455"/>
+    <path d="M430 498V521"/>
+    <path d="M430 564V587"/>
   </g>
 </svg>
