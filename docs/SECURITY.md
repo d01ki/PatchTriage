@@ -25,8 +25,10 @@ their hashes. Reports run no script at all.
   triage, and once a day only if you set `PATCHTRIAGE_SBOM_RECHECK=1`.
 - AI providers receive data only after you choose one. The monitor agents send
   public records, checked notes about them and one exposure category. The `ai` and `cascade` backends send
-  the CVE, the package name and version, public scores, and the SSVC
-  categories. Asset, host and repository names, owners, notes, context
+  the public vulnerability ID, public scores, the SSVC categories, the
+  ecosystem and plain version numbers. They send the package name, title and
+  description only when these came from OSV.dev, or the name from a vendor
+  advisory. Text of a scan file stays here, because it can name internal packages. Asset, host and repository names, owners, notes, context
   sources, references and file paths are never sent.
 - Keys come from `.env`, the environment or the setup wizard (file mode 0600).
   The browser never shows them. On Windows the file is protected by the

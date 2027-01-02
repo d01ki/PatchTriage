@@ -217,3 +217,39 @@ def test_a_registry_outage_is_not_a_complete_check(world, monkeypatch, status, s
     world.age()
     world.run()
     assert check_state()["state"] == state and check_state()["unchecked"] == 1
+
+
+@pytest.mark.parametrize("versions,coverage", [(["1.0.0"], "full"), (["1.0.0", ""], "partial"), (["", ""], "none")])
+def test_a_finished_check_says_how_much_it_covered(world, versions, coverage):
+    """Nothing new among checked packages is not the same as nothing checked."""
+    document = dict(bomFormat="CycloneDX", specVersion="1.5", components=[
+        dict(type="library", name=f"demo{i}", version=v, purl=f"pkg:generic/demo{i}") for i, v in enumerate(versions)])
+    targets.save_source(world.id, json.dumps(document), "cyclonedx", SESSION)
+    world.known = []
+    world.triage()
+    world.age()
+    world.run()
+    row = continuous.state(SESSION, "/api/monitor")["rechecks"][0]
+    assert (row["state"], row["coverage"], row["found"]) == ("ok", coverage, 0)
+    assert row["checked"] == sum(map(bool, versions)) and row["unchecked"] == sum(not v for v in versions)
+    sent = len(world.sent)
+    world.run()  # a package without a version stays that way: no hourly retry
+    assert len(world.sent) == sent and check_state()["next"] > (datetime.now(timezone.utc) + timedelta(hours=23)).isoformat()
+
+
+def test_a_check_from_an_older_database_has_no_coverage(world):
+    world.age()
+    world.run()
+    with monitor.db(continuous.private(SESSION)) as c:
+        c.execute("ALTER TABLE rechecks DROP COLUMN checked")
+    assert continuous.state(SESSION, "/api/monitor")["rechecks"][0]["coverage"] == ""
+
+
+def test_a_package_whose_query_failed_counts_as_not_checked(world):
+    """An outage must not read as an SBOM without packages."""
+    world.triage()
+    world.age()
+    world.down = True
+    world.run()
+    row = continuous.state(SESSION, "/api/monitor")["rechecks"][0]
+    assert (row["state"], row["coverage"], row["checked"], row["unchecked"]) == ("partial", "none", 0, 1)

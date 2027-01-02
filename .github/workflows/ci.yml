@@ -36,6 +36,28 @@ jobs:
       - name: Unit tests
         run: python -m pytest tests -q -m "not network"
 
+  checks:
+    # The same script as before a commit. A check that cannot run fails here,
+    # so "skipped" never looks like "passed". The job summary lists each one.
+    name: scripts/check.sh with browsers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          pip install -e ".[dev,ai]" pytest-xdist playwright bandit
+          python -m playwright install --with-deps chromium
+      - name: All offline checks
+        run: scripts/check.sh
+        env:
+          CHECK_STRICT: "1"
+
   windows:
     name: test (Windows, PowerShell)
     # The README's primary path is Windows PowerShell; path, line-ending and

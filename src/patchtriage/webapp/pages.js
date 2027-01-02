@@ -109,7 +109,8 @@ const pointNames={exploitation:'Exploitation',system_exposure:'System exposure',
 function vulnerability(data){
  const f=data.feeds,known=Object.keys(f).length>0
  const latest=data.decisions.filter(r=>r.latest).sort(byPriority)
- const row=latest.find(r=>r.id===new URLSearchParams(location.search).get('finding'))||latest[0]
+ const chosen=latest.find(r=>r.id===new URLSearchParams(location.search).get('finding'))||(latest.length===1?latest[0]:null)
+ const row=chosen||latest[0]
  const crumbs=el(root,'nav',null,'crumbs');crumbs.setAttribute('aria-label','Breadcrumb')
  const origin=/finding=/.test(location.search)?'Triage':'Intelligence'
  button(crumbs,origin,()=>navigate(origin),{symbol:'left',kind:'link'})
@@ -129,10 +130,12 @@ function vulnerability(data){
  const summary=f.kev?.description||f.nvd?.description||f.cve?.title||f.github?.title
  if(summary)el(root,'p',summary,'lead')
  const grid=el(root,'div',null,'detail'+(row?'':' single')),main=el(grid,'div'),side=row?el(grid,'div'):null
- if(row){why(main,row);affected(side,latest,row);review(side,row);history(side,data.decisions.filter(r=>r.id===row.id))}
+ if(row){why(main,row);affected(side,latest,row);review(side,row,chosen);history(side,data.decisions.filter(r=>r.id===row.id),data.versions?.[row.id])}
  intelligenceCard(main,data)
- if(data.settings.agents)agentCard(main,data,row)
+ if(data.settings.agents)agentCard(main,data,chosen,latest.length)
 }
+let historySize=0
+const heldNames={vector:'CVSS vector',cwe:'CWE',exploit_references:'public exploit references',ssvc_exploitation:'CISA exploitation status',ssvc_automatable:'CISA automatable status',ssvc_technical_impact:'CISA technical impact'}
 function why(parent,row){
  const box=panel(parent,'Why '+row.decision+'?',{scope:row.package+' '+row.version+' on '+row.target})
  const flow=el(box,'ol',null,'points')
@@ -155,7 +158,12 @@ function why(parent,row){
   el(dd,'small','Vulnerability class: '+row.policy.class_label+'. '+row.policy.evidence.join('. ')+'.')
   el(dd,'small','Orders findings with the same decision (criteria version '+row.policy.version+').')
  }
- if(row.withdrawn)el(box,'p','This CVE is no longer in the KEV catalog. The earlier Active assessment is held until an analyst confirms it.','notice')
+ for(const m of row.metrics||[]){
+  el(list,'dt',m.key==='cwe'?'CWE used':'CVSS used');const dd=el(list,'dd');el(dd,'strong',m.used||'None');el(dd,'span','From '+m.source)
+  if(m.differs)el(dd,'small','NVD now publishes: '+(m.published||'nothing'))
+ }
+ if(row.withdrawn)el(box,'p','CISA removed this CVE from the KEV catalog. The earlier Active assessment and its inputs stay in force, so Automatable cannot be edited. Reachability can still be recorded.','notice')
+ if(row.held?.length)el(box,'p','A public source changed or removed: '+row.held.map(k=>heldNames[k]||k).join(', ')+'. That alone would lower the priority, so the earlier values stay in force. Run triage on this asset to use the new ones.','notice')
 }
 function affected(parent,rows,selected){
  const box=panel(parent,'Affected assets',{scope:fmt(rows.length)})
@@ -172,47 +180,75 @@ function suggestion(parent,s,row){
  const box=el(parent,'div',null,'note'),effect=s.field==='automatable'&&row.outcomes?.[s.value]
  el(box,'strong',(pointNames[s.field]||s.field)+': '+title(s.value));badge(box,'Suggestion')
  el(box,'p',s.reason+(effect?' Confirming it '+(effect===row.decision?'keeps '+effect:'changes '+row.decision+' to '+effect)+'.':''))
- button(box,'Use in review',()=>adopt('auto',s.value,s.source+': '+s.reason),{kind:'small'})
+ button(box,'Use in review',()=>adopt('auto',s.value,{text:s.source+': '+s.reason}),{kind:'small'})
 }
-function review(parent,row){
+function review(parent,row,chosen){
  const box=panel(parent,'Review',{scope:row.review?'Needs review':'Confirmed'})
  if(row.missing.length)el(box,'p','Unconfirmed inputs: '+row.missing.map(k=>(pointNames[k]||k).toLowerCase()).join(', ')+'. Conservative defaults apply until then.','notice')
  if(row.evidence)el(box,'p','Recorded '+stamp(row.reviewed_at)+': '+row.evidence)
- const offers=el(box,'div'),form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''},controls={}
+ const offers=el(box,'div'),form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''},controls={},basis={}
  const field=(label,key,options)=>{
   const wrap=el(form,'div',null,'field');el(wrap,'span',label)
-  controls[key]=select(wrap,options,label,values[key],v=>{values[key]=v})
+  controls[key]=select(wrap,options,label,values[key],v=>{values[key]=v;if(basis[key]&&basis[key].value!==v){delete basis[key];showBasis()}})
  }
  field('Reachability','reach',Object.entries(reaches).map(([k,[label]])=>[k,label]))
  field('Code path','code',[['unknown','Unknown'],['called','Function called'],['not_called','No call observed']])
- field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
- const wrap=el(form,'label',null,'field');el(wrap,'span','Evidence')
+ if(row.editable!==false)field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
+ const from=el(form,'div')
+ const wrap=el(form,'label',null,'field');el(wrap,'span','Your evidence')
  const input=el(wrap,'input');input.placeholder='Trace, configuration or ticket (required)';input.required=true;input.maxLength=500
- // Suggestions only fill the form. The analyst checks, edits and confirms.
- adopt=(key,value,text)=>{
-  values[key]=controls[key].value=value;input.value=text.slice(0,500);input.focus()
-  notify('Filled in below. Check the evidence, then confirm.')
+ // A suggestion sets a value and is recorded as its origin. It never writes
+ // the evidence, which has to be what the analyst found out.
+ function showBasis(){
+  from.replaceChildren()
+  for(const [key,b] of Object.entries(basis)){
+   const line=el(from,'div',null,'note');el(line,'strong','Started from a suggestion');el(line,'p',b.text)
+   button(line,'Remove',()=>{delete basis[key];values[key]=controls[key].value=key==='auto'?'':row.reach;showBasis();input.focus()},{kind:'small'})
+  }
  }
- for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
+ adopt=(key,value,origin)=>{
+  values[key]=controls[key].value=value;basis[key]={...origin,value};showBasis();input.focus()
+  notify('Value selected below. Write down what you checked, then confirm.')
+ }
+ if(chosen&&row.editable!==false)for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
  const save=button(form,'Confirm and reassess',null,{kind:'primary'});save.type='submit';save.onclick=null
  const problem=el(form,'p',null,'form-error');problem.setAttribute('role','alert')
+ const clash=el(form,'div');clash.setAttribute('role','alert')
  el(box,'p','Can external input reach the affected function? A WAF alone is not sufficient evidence. System exposure is edited in Assets.','quiet')
  form.onsubmit=async e=>{
-  e.preventDefault();save.disabled=true;problem.textContent=''
+  e.preventDefault();save.disabled=true;problem.textContent='';clash.replaceChildren()
   try{
-   await send({action:'review',id:row.id,at:row.at,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto})
+   const r=await send({action:'review',id:row.id,at:row.at,seen:row.review_seq,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto,
+    adopted:Object.values(basis).filter(b=>b.run).map(b=>({run:b.run,index:b.index}))})
+   if(r.conflict){
+    const note=el(clash,'div',null,'note');el(note,'strong','Another review was saved first. Yours is not saved.')
+    reviewRecord(note,{...r.conflict,at:r.conflict.saved,disposition:r.conflict.reach,value:r.conflict.auto})
+    el(note,'p','The decision is now '+r.conflict.decision+'. Your text is kept. Confirm again to replace that review.')
+    row.review_seq=r.conflict.seq;row.at=r.conflict.at;save.disabled=false;return
+   }
    notify('Review saved. The decision was recalculated.');refresh()
   }catch(err){problem.textContent=err.message;save.disabled=false}
  }
+ if(row.reviews?.length){
+  const past=el(box,'details',null,'log');el(past,'summary','All reviews ('+row.reviews.length+')')
+  for(const r of row.reviews)reviewRecord(el(past,'div',null,'note'),r)
+ }
 }
-function history(parent,rows){
- const box=panel(parent,'Decision history',{scope:fmt(rows.length)}),list=el(box,'ol',null,'history')
+function reviewRecord(parent,r){
+ const codes={called:'Function called',not_called:'No call observed'}
+ el(parent,'small',stamp(r.at)+' · '+[(reaches[r.disposition]||[r.disposition])[0],codes[r.code_path],r.value&&'Automatable: '+title(r.value)].filter(Boolean).join(' · '))
+ el(parent,'p',r.evidence)
+ for(const a of r.adopted||[])el(parent,'small','Started from an AI suggestion ('+a.model+'): "'+a.quote+'"')
+}
+function history(parent,rows,total=rows.length){
+ const box=panel(parent,'Decision history',{scope:fmt(total)}),list=el(box,'ol',null,'history')
  const reasons={kev:'KEV',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB','asset / analyst':'asset context or analyst input'}
  for(const r of rows){
   const item=el(list,'li',null,r.latest?'':'previous');decisionBadge(item,r.decision)
   el(item,'span',stamp(r.at));el(item,'small','Changed by '+r.reason.map(k=>reasons[k]||k).join(', '))
   el(item,'code',r.path)
  }
+ if(total>rows.length)button(box,'Show older ('+fmt(total-rows.length)+')',()=>{historySize=rows.length+200;refresh()},{kind:'small'})
 }
 function intelligenceCard(parent,data){
  const box=panel(parent,'Public intelligence',{scope:'Global'}),entries=Object.entries(data.feeds)
@@ -222,17 +258,18 @@ function intelligenceCard(parent,data){
   x:v=>[fmt(v.today)+' posts in 24 hours',fmt(v.previous)+' in the preceding 24 hours',v.partial&&'partial sample'],
   github:v=>[v.alias,v.title],cve:v=>[v.product,v.title],exploitdb:v=>[v.poc.length?plural(v.poc.length,'public exploit'):'No public exploit listed']}
  for(const [name,v] of entries){
-  const item=el(box,'section',null,'record');el(item,'h3',sourceNames[name]||name)
+  const item=el(box,'section',null,'record');el(item,'h3',sourceNames[name]||name);item.id='record-'+name;item.tabIndex=-1
   const body=el(item,'div')
   el(body,'p',(facts[name]?.(v)||[]).filter(Boolean).join(' · '))
   if(v.names?.length)el(body,'p','Also known as '+v.names.join(', '))
-  if(name==='nvd'&&v.description)el(body,'p',v.description)
+  if(v.description)el(body,'p',v.description)
+  if(v.seen)el(body,'small',(v.expired?'Looked up earlier, now out of date: ':'Collected ')+stamp(v.seen),'quiet')
   for(const url of new Set([name==='x'||name==='epss'||name==='exploitdb'?'':v.url,...(v.poc||[])].filter(Boolean)))link(body,url)
   el(body,'small','Evidence '+String(v.evidence_id).slice(0,12)).title=v.evidence_id
  }
 }
 // Why a request gave no suggestion, in words the user can act on.
-const agentReasons={off:'AI agents are off',no_records:'NVD has no record of this CVE yet',lookup_failed:'The NVD record could not be read. Try again in a minute',
+const agentReasons={off:'AI agents are off',changed:'The asset or its evidence has changed. Reload the page',no_records:'NVD has no record of this CVE yet. It is asked again after a day',scores_only:'Only scores or links are published, with no text to research. NVD is asked again after a day',lookup_failed:'The NVD record could not be read. Try again in a minute',
  not_configured:'The AI provider is not configured completely. See Settings',budget:'The daily request limit is reached',
  running:'A request for this finding is already running',repeated:'Two answers were rejected today. It is tried again tomorrow',
  done:'No finding is waiting for research',ValueError:'Rejected: the answer did not quote its evidence',
@@ -240,33 +277,68 @@ const agentReasons={off:'AI agents are off',no_records:'NVD has no record of thi
  'HTTP 400':'The provider refused the request. Check that the model supports tool calls',
  'HTTP 401':'API key rejected','HTTP 402':'The provider account has no credit','HTTP 403':'API key rejected','HTTP 404':'Model or address not found','HTTP 429':'Provider rate limit reached'}
 const agentReason=s=>agentReasons[s]||(/Timeout/.test(s)?'The provider did not answer in time':/^HTTP 5/.test(s)?'The provider is unavailable':/Connect|Connection/.test(s)?'No connection to the provider':'Failed ('+s+')')
-function agentCard(parent,data,row){
+function agentCard(parent,data,row,assets){
  const box=panel(parent,'AI research',{scope:'Unconfirmed suggestions'})
- for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · '+k.evidence)
+ for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · quoted from KEV: "'+k.quote+'"')
  const actions=el(box,'div',null,'row'),out=el(box,'div')
  const run=(label,payload)=>button(actions,label,async e=>{
   const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet').id='agent-step';setTimeout(watchAgents,300)
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
    if(!r.notes.length)el(out,'p','No suggestion. '+agentReason(r.status)+'.','quiet')
-   for(const n of r.notes)note(out,n,row)
+   for(const n of r.notes)note(out,n,row,data.feeds)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
- for(const n of data.notes||[])note(out,n,row)
+ // Product notes fit every asset. Assessment notes belong to one of them.
+ const notes=(data.notes||[]).filter(n=>!n.finding||n.finding===row?.id)
+ const present=notes.filter(n=>n.current)
+ for(const n of present)note(out,n,row,data.feeds)
+ const silent=Object.keys(noteNames).filter(k=>!present.some(n=>n.field===k))
+ if(present.some(n=>n.role==='intelligence')&&silent.length)el(out,'p','Not stated in the records: '+silent.map(k=>noteNames[k].toLowerCase()).join(', ')+'.','quiet')
  run('Research product',{})
  if(row)run('Suggest assessment',{id:row.id})
+ else if(assets)el(box,'p','Select an affected asset to see or request suggestions for it.','quiet')
+ const old=notes.filter(n=>!n.current)
+ if(!old.length)return
+ const past=el(box,'details',null,'log');el(past,'summary','Earlier suggestions ('+old.length+')')
+ el(past,'p','The records, the asset or the AI settings have changed since. They cannot be used in a review.','quiet')
+ for(const n of old){el(past,'small',title(n.role)+' · '+stamp(n.at)+' · '+n.model,'quiet');note(past,n,null,data.feeds)}
 }
-function note(parent,n,row){
+// Open the record a note cites and mark its words. Compared by the full ID.
+function cite(parent,n,feeds){
+ const line=el(parent,'div',null,'row cites');el(line,'small','Evidence:')
+ for(const id of n.evidence_ids){
+  const [name,record]=Object.entries(feeds||{}).find(([,v])=>v.evidence_id===id)||[]
+  if(!name){el(line,'small',String(id).slice(0,12)+(feeds?' (earlier version, no longer current)':''));continue}
+  const source=sourceNames[name]||name
+  button(line,source+(record.seen?', collected '+stamp(record.seen):''),()=>showRecord(name,n.quote),{kind:'link',trailing:'arrow'}).setAttribute('aria-label','Show the quote in the '+source+' record')
+ }
+}
+function showRecord(name,quote){
+ const section=$('#record-'+name);if(!section)return
+ document.querySelectorAll('#monitor mark').forEach(m=>m.replaceWith(document.createTextNode(m.textContent)))
+ const words=(quote||'').trim().split(/\s+/).filter(Boolean).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
+ const found=words.length&&[...section.querySelectorAll('p')].map(p=>[p,new RegExp(words.join('\\s+'),'i').exec(p.textContent)]).find(([,m])=>m)
+ if(found){
+  const [p,m]=found,text=p.textContent
+  p.replaceChildren(document.createTextNode(text.slice(0,m.index)));el(p,'mark',m[0]);p.append(document.createTextNode(text.slice(m.index+m[0].length)))
+ }
+ section.focus();section.scrollIntoView({block:'center'})
+}
+const noteNames={authentication:'Sign-in needed',feature:'Feature or setting needed',versions:'Affected versions'}
+function note(parent,n,row,feeds){
  const box=el(parent,'div',null,'note')
- el(box,'strong',n.field.replaceAll('_',' ')+': '+n.value);badge(box,n.confidence+' confidence')
+ el(box,'strong',(noteNames[n.field]||title(n.field.replaceAll('_',' ')))+': '+n.value);badge(box,n.confidence+' confidence')
  if(n.conflict)el(box,'p',n.conflict,'notice')
- if(n.quote)el(box,'blockquote',n.quote)
+ if(n.caution)el(box,'p',n.caution,'notice')
+ if(n.quote){el(box,'blockquote',n.quote);el(box,'small','Quote found in the record. Its meaning is not verified.')}
  if(n.assumptions)el(box,'p','Assumptions: '+n.assumptions)
  if(n.missing)el(box,'p','To check: '+n.missing)
- el(box,'small','Evidence: '+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', '))
- if(!row||n.conflict)return
+ if(noteNames[n.field])el(box,'small','Describes the product, not your asset. It changes no input.')
+ cite(box,n,feeds)
+ if(!row||n.conflict||!n.current||n.finding!==row.id)return
  const key={automatable:'auto',reachability:'reach'}[n.field]
- if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,'AI suggestion, "'+n.quote+'" ('+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', ')+'). To check: '+n.missing),{kind:'small'})
+ if(key&&row.latest&&(key!=='auto'||row.editable!==false))button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
  if(n.field==='system_exposure')button(box,'Set in Assets',()=>openAsset(row.target_id),{kind:'small'})
 }
 
@@ -321,8 +393,8 @@ function agentPipeline(data){
  const line=el(box,'p',null,'agent-line');line.setAttribute('role','status')
  agentView={cards,line,scope,notes:data.decisions.filter(r=>r.suggested).length}
  agentLive(a)
- if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.find(r=>r.status!=='running')?.status)+'.','notice')
- el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting','num')
+ if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.flatMap(i=>[...i.steps].reverse()).find(r=>r.status!=='running')?.status)+'.','notice')
+ el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting'+(a.held?' · '+fmt(a.held)+' set aside, next retry '+until(a.retry):''),'num')
  if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
   idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
  })
@@ -338,20 +410,29 @@ function agentActivity(data){
  pageHeader('Agent Activity',data)
  agentView=null
  if(data.agents)agentPipeline(data)
- const s=data.settings,box=panel(root,'Requests',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
+ const s=data.settings,box=panel(root,'Investigations',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
  if(!data.activity.length){
   emptyState(box,'sparkles',s.agents?'No agent activity yet':'AI agents are off',
    s.agents?'Open a vulnerability in Intelligence to research the product.':'Collection, matching and SSVC decisions work without AI. Settings lists what would be shared.',
    [[s.agents?'Open Intelligence':'Open Settings',()=>navigate(s.agents?'Intelligence':'Settings')]])
   return
  }
- for(const r of data.activity){
-  const d=el(box,'details',null,'log'),head=el(d,'summary')
-  head.id='log-'+r.id;d.open=openLogs.has(r.id);d.ontoggle=()=>d.open?openLogs.add(r.id):openLogs.delete(r.id)
-  el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status==='ok'?'Checked':r.status==='running'?'Running':'No result',r.status==='ok'?'green':r.status==='running'?'blue':'orange');el(head,'span',stamp(r.at),'quiet')
-  el(d,'p',r.provider+' · '+r.model+' · prompt '+r.version+' · estimated cost '+(r.cost_usd==null?'unknown':'USD '+r.cost_usd),'quiet')
-  if(!['ok','running'].includes(r.status))el(d,'p',agentReason(r.status)+'.')
-  for(const n of JSON.parse(r.answer))note(d,n)
+ const state=r=>r.status==='ok'?[r.reused?'Reused':'Checked','green']:r.status==='running'?['Running','blue']:['No result','orange']
+ const cost=(usd,unknown)=>usd==null?'unknown':'USD '+usd+(unknown?' plus '+plural(unknown,'request')+' of unknown cost':'')
+ for(const i of data.activity){
+  const d=el(box,'details',null,'log'),head=el(d,'summary'),last=i.steps[i.steps.length-1]
+  head.id='log-'+i.id;d.open=openLogs.has(i.id);d.ontoggle=()=>d.open?openLogs.add(i.id):openLogs.delete(i.id)
+  el(head,'strong',i.cve);el(head,'span',i.target||'Product research');badge(head,...state(last));el(head,'span',stamp(i.at),'quiet')
+  el(d,'p','Estimated cost '+cost(i.cost_usd,i.unknown),'quiet')
+  for(const r of i.steps){
+   const step=el(d,'section',null,'record'),title_=el(step,'h3',title(r.role)+' agent'),body=el(step,'div');badge(title_,...state(r))
+   if(r.model)el(body,'p',r.provider+' · '+r.model+' · prompt '+r.prompt+' · '+(r.reused?'answer of an earlier request, no new cost':r.status==='running'?'in progress':'estimated cost '+cost(r.cost_usd)),'quiet')
+   if(!['ok','running'].includes(r.status))el(body,'p',agentReason(r.status)+'.')
+   const dropped=Object.entries(JSON.parse(r.dropped||'{}'))
+   if(dropped.length)el(body,'p','Notes discarded: '+dropped.map(([why,n])=>fmt(n)+' '+why).join(', ')+'.','quiet')
+   for(const n of JSON.parse(r.answer||'[]'))note(body,n)
+  }
+  button(d,'Open '+i.cve,()=>visit('/vulnerability?cve='+encodeURIComponent(i.cve)+(i.target?'&finding='+encodeURIComponent(i.finding):'')),{kind:'link',trailing:'arrow'})
  }
 }
 
@@ -402,6 +483,8 @@ function settings(data){
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
 }
 // The daily check sends package names, so it stays off until the user sets it.
+const covered={full:r=>'All '+plural(r.checked,'package'),partial:r=>fmt(r.checked)+' of '+fmt(r.checked+r.unchecked)+' packages',
+ none:r=>'None of '+plural(r.unchecked,'package'),empty:()=>'No packages listed'}
 const checkStates={ok:['Up to date','var(--green)'],partial:['Incomplete, will retry','var(--amber)'],failed:['Failed, will retry','var(--red)'],
  running:['Checking','var(--blue)'],waiting:['Waiting for the first check','var(--grey)'],not_triaged:['Run triage first','var(--grey)'],
  no_sbom:['No SBOM attached','var(--grey)'],scan_file:['Scan file: scan again instead','var(--grey)']}
@@ -413,9 +496,9 @@ function sbomChecks(data){
   return
  }
  if(!data.rechecks.length){el(box,'p','No assets yet.','quiet');return}
- table(box,['Asset','Status','Last complete check','New in last check','Not checkable','Next'],data.rechecks,(r,[name,state,last,found,unchecked,next])=>{
-  el(name,'strong',r.name);dotLabel(state,...checkStates[r.state]);el(last,'span',r.success?stamp(r.success):'—')
-  el(found,'span',fmt(r.found),'num');const u=el(unchecked,'span',fmt(r.unchecked),'num');u.title='Packages without a usable version'
+ table(box,['Asset','Status','Last complete check','New in last check','Checked','Next'],data.rechecks,(r,[name,state,last,found,checked,next])=>{
+  el(name,'strong',r.name);dotLabel(state,...(r.coverage==='none'&&r.state==='ok'?['Nothing could be checked','var(--amber)']:checkStates[r.state]));el(last,'span',r.success?stamp(r.success):'—')
+  el(found,'span',r.coverage==='none'?'—':fmt(r.found),'num');const u=el(checked,'span',covered[r.coverage]?.(r)||'—');u.title='The others have no usable version or ecosystem, or OSV.dev did not answer for them'
   el(next,'span',r.next&&r.state!=='running'?until(r.next):'—')
  })
  const row=el(box,'div',null,'row'),b=button(row,'Check now',async()=>{

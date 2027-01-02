@@ -265,7 +265,19 @@ def sync(path, source, loader, fetch=get, now=None):
         return False
 
 
+def refs(path, keys):
+    """Current evidence IDs by CVE and source, without the scores that change daily."""
+    keys, result = sorted(set(keys)), {}
+    with db(path) as c:
+        for i in range(0, len(keys), 500):
+            part = keys[i:i+500]
+            for r in c.execute("SELECT cve,source,hash FROM evidence WHERE current=1 AND source!='epss' AND cve IN ("
+                               + ",".join("?" * len(part)) + ")", part):
+                result.setdefault(r["cve"], {})[r["source"]] = r["hash"]
+    return result
+
+
 def read(path, key):
     with db(path) as c:
-        return {r["source"]: dict(json.loads(r["body"]), evidence_id=r["hash"])
+        return {r["source"]: dict(json.loads(r["body"]), evidence_id=r["hash"], seen=r["seen"])
                 for r in c.execute("SELECT * FROM evidence WHERE current=1 AND cve=?", (key,))}

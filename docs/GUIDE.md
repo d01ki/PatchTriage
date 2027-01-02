@@ -589,6 +589,13 @@ sent; PatchTriage never switches providers implicitly when more than one is
 configured. The Docker image already includes the AI client libraries; set the
 variables in the same PowerShell window before `docker compose ...`.
 
+A provider receives the vulnerability ID, public scores, the SSVC categories, the
+ecosystem and plain version numbers. The package name is sent when OSV.dev matched
+the package itself (SBOM and repository scans) or a vendor advisory names it. Title and description are sent
+only when PatchTriage got them from OSV.dev. Results of other scanners can contain internal names, so
+their text and package names stay on your computer, and the explanation speaks of
+"the affected package".
+
 Anthropic:
 
 ```powershell
@@ -797,6 +804,8 @@ while it is open, starting a day after the last triage run.
 - Existing decisions, reviews and reports are never changed, and a CVE missing
   from the answer is not treated as fixed. The result page in Assets shows the
   last triage run, so run triage again to update it.
+- **Checked** shows how many packages the check covered. "0 new" says nothing about
+  packages without a usable version. They are not sent more than once a day.
 - OSV.dev receives the package names and versions. As in a triage run, packages
   listed without an exact version are also looked up by name in their registry
   (npm, PyPI and others). CVE sources receive only the new CVE IDs.
@@ -808,12 +817,31 @@ while it is open, starting a day after the last triage run.
   growing intervals of up to a day. Settings shows the state of each asset and
   **Check now**.
 
+### When a public source changes
+
+Collected records update the findings of your assets. A value published for the
+first time, and any change that raises a priority, applies at once. A correction,
+a rejected CVE record or a removed exploit reference that alone would lower the
+decision or the focus does not: the earlier value stays in force, the finding is
+marked **Needs review**, and the vulnerability page names what changed. Run triage
+on the asset to use the new values. The page also shows which CVSS vector and CWE
+were used, where they came from, and what NVD publishes now.
+
+A CVE that CISA removes from KEV keeps its Active assessment and inputs. You can
+still record reachability.
+
+Two open pages cannot overwrite each other. The second one shows the review saved
+first and keeps your text. **All reviews** lists every earlier one.
+
 ### Monitor agents
 
 Two agents work in sequence, and neither decides a priority:
 
 1. The **intelligence agent** reads the public records of a CVE and describes the
-   product, its usual placement, the attack conditions and the impact.
+   product, its usual placement and the impact. It lists the sign-in, the feature
+   and the versions an attack needs separately, each with its quote and a question
+   for you. They describe the product and never change an input. What the records
+   do not say is shown as not stated.
 2. The **triage agent** receives the checked notes of the first one, the same
    public records and one exposure category. It proposes values for unconfirmed
    SSVC inputs, or a question for the analyst.
@@ -830,20 +858,40 @@ the requests left today and the reason whenever a request gave no result.
 Findings with a checked suggestion carry an **AI note** mark in Triage.
 
 - An older CVE outside the synchronized window is read from NVD by its ID.
+- An assessment belongs to one asset. Another asset with the same CVE shows its own
+  suggestions, or none. Product notes come from public records and apply to all.
+- A suggestion can be used only while the records, the asset, the provider and the
+  model are the ones it was made with. Otherwise it moves to **Earlier
+  suggestions** with its date. An NVD record that was looked up counts for 7 days.
 - A rejected key, a rate limit or an outage pauses automatic research for 5
   minutes, doubling up to 6 hours. The findings stay in the queue. A restart ends
   the pause, so a corrected key works at once.
-- Two rejected answers set a finding aside until its evidence changes.
+  A timeout or a lost connection counts as an outage, not as a rejected answer.
+- Two rejected answers set a finding aside until the next UTC day, then it comes
+  after the others. A CVE without text in NVD is asked for again after a day. New
+  evidence or a changed asset brings a finding back at once. This survives a restart.
+- One request of the daily limit is one request to the provider. PatchTriage turns
+  off the automatic retries of the client library here.
+- The source next to a suggestion opens the cited record with the quoted words
+  marked. An earlier version of a record is named as such and is not linked.
+- Agent Activity lists each investigation with its requests, reused answers,
+  discarded notes and cost. An unknown cost is not counted as zero, and a reused
+  answer is not counted twice.
+- Up to three browser workspaces are researched at the same time, one finding each.
+- A new version of the prompt, the criteria or the answer format never reuses an
+  older answer. The older ones stay readable.
+- **Suggest assessment** on a vulnerability page counts for the queue as well.
+  **Research product** does not, because it answers nothing about your asset.
 - **Test connection** in Settings checks the key and the model without a paid
   request.
 - Small local models work, but many of their notes are rejected or of little use.
   Expect about a minute per finding without a GPU.
 
-Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. A matching quote shows where a text comes from, not that it supports the value. A quoted sentence with a negation or a condition is marked, and you decide. **Use in review** selects the value and records which suggestion you started from. It never writes your evidence, and a quote alone is not accepted as evidence. Only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 
-Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. Also run `docker compose config --quiet`.
+Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. CI runs it with `CHECK_STRICT=1`, which fails when an optional check is not installed. Also run `docker compose config --quiet`.
 
 
 For the browser smoke test, install Playwright in the test environment and run
