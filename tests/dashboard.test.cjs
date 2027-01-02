@@ -186,3 +186,24 @@ test('held and differing inputs are explained and cannot be edited', async () =>
   const held=await openDetail([aiNote('a','yes')],'a',null,null,row=>Object.assign(row,{withdrawn:true,editable:false,outcomes:undefined}));
   assert.match(held.main.text,/Automatable cannot be edited/);assert.equal(selects(held),editable-1);assert.equal(held.uses().length,0);
 });
+
+test('evidence pages show hostile documents as text and name every saving problem', async () => {
+  const evil='<img src=x onerror=alert(1)>',match={id:'f',cve:'CVE-2020-1234',target:evil,package:'p',version:'1',level:'exact',why:'',status:'not_affected',candidate:'k',at:'a',seen:0,deployment:0};
+  const document={hash:'h'.repeat(64),state:'approved',author:evil,id:evil,version:1,timestamp:'2026-01-01T00:00:00Z',statements:1,assets:1,more:0,events:[],matches:[match]};
+  const state={...sample(),assets:[{id:'a',name:evil,revision:0,product:{}}],documents:[document],excluded:[]},writes=[];
+  const app=start(()=>ok(state),'','/evidence',writes,()=>({ok:false,errors:['First '+evil,'Second']}));await settle();
+  assert.match(app.main.text,/Evidence and VEX.*<img src=x/s);assert.match(app.main.text,/Exclude 1 finding/);
+  const form=app.main.all(n=>n.tag==='form'&&/Exclude 1 finding/.test(n.text))[0];await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(writes[0].items,[{id:'f',at:'a',seen:0,deployment:0,candidates:['k']}]);
+  assert.equal(app.main.all(n=>n.className==='form-error').length,2);
+});
+
+test('excluded findings are counted apart and a new KEV entry asks for another look', async () => {
+  const row=(id,more)=>({id,cve:'CVE-2020-000'+id,target:'t',package:'p',version:'1',latest:true,decision:'Defer',reach:'unknown',review:false,evidence:'',missing:[],...more});
+  const gone={id:'2',cve:'CVE-2020-0002',target:'t',package:'p',version:'1',status:'not_affected',state:'active',approver:'me',at:'2026-01-01',expires:'2026-04-01',why:[],basis:{candidates:[]}};
+  const data={...sample(),decisions:[row('1'),row('2',{excluded:gone,review:true})],excluded:[gone]};
+  const app=start(()=>ok(data),'','/triage');await settle();
+  const chip=name=>app.main.all(n=>n.className==='outcome-chip'&&n.text.includes(name))[0];
+  assert.match(chip('Defer').text,/ 1/);assert.match(chip('Needs review').text,/ 1/);assert.match(chip('Excluded').text,/ 1/);
+  chip('Needs review').onclick();assert.match(app.main.text,/CVE-2020-0002/);
+});

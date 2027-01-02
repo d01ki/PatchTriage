@@ -301,6 +301,9 @@ The rules, the console and every AI prompt use the same text.
 - An unconfirmed exposure counts as internet-facing. Only confirmed context
   lowers attention.
 
+Organization settings can change the attention per class, within these limits. See
+[evidence-aware triage](EVIDENCE.md#organization-settings).
+
 The criteria do not change an SSVC outcome. To lower the outcome itself, confirm
 its inputs: set System Exposure in **Assets**, and answer **Automatable** on the
 vulnerability page. The form shows the decision each answer leads to, and
@@ -850,9 +853,11 @@ Two agents work in sequence, and neither decides a priority:
    for you. They describe the product and never change an input. What the records
    do not say is shown as not stated.
 2. The **triage agent** receives the checked notes of the first one, the same
-   public records and one exposure category. It proposes values for unconfirmed
+   public records, one exposure category and, if you recorded asset details, facts
+   about the asset as fixed words such as `feature_enabled: yes`. It proposes values for unconfirmed
    SSVC inputs, or a question for the analyst.
-3. You check the quoted evidence and confirm an input. The SSVC table decides.
+3. You check the quoted evidence and confirm an input. You can also accept, hold or
+   reject a proposal with a reason, which only records your opinion. The SSVC table decides.
 
 Start them from **Research next finding** in Agent Activity or from a
 vulnerability page. Turn on **Automatic research** in Agent Activity to let them
@@ -898,9 +903,9 @@ Findings with a checked suggestion carry an **AI note** mark in Triage.
 - Small local models work, but many of their notes are rejected or of little use.
   Expect about a minute per finding without a GPU.
 
-Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. A matching quote shows where a text comes from, not that it supports the value. A quoted sentence with a negation or a condition is marked, and you decide. **Use in review** selects the value and records which suggestion you started from. It never writes your evidence, and a quote alone is not accepted as evidence. Only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category with recorded facts from a fixed list of words. They never receive raw targets, SBOMs, VEX documents, names, addresses, routes or your notes. No allowed answer says that a finding does not apply. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. A matching quote shows where a text comes from, not that it supports the value. A quoted sentence with a negation or a condition is marked, and you decide. **Use in review** selects the value and records which suggestion you started from. It never writes your evidence, and a quote alone is not accepted as evidence. Only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
-Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
+Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. `patchtriage backup FOLDER` copies every database consistently while the service runs, without keys. See [backup and restore](EVIDENCE.md#reports-backup-and-replay). Never commit these files.
 
 Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. CI runs it with `CHECK_STRICT=1`, which fails when an optional check is not installed. Also run `docker compose config --quiet`.
 
