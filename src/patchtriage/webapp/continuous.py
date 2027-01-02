@@ -71,7 +71,7 @@ def queued(path,local,rows):
     now, shared = research.now().isoformat(), research.basis("triage")
     for row in rows:
         q = past.get(row["id"])
-        if not q or (q["at"],q["inputs"])!=(row["at"],research.inputs("triage",refs.get(row["cve"],{}),row["exposure"],shared)):
+        if not q or (q["at"],q["inputs"])!=(row["at"],research.inputs("triage",refs.get(row["cve"],{}),research.situation(row),shared)):
             ready.append((False,row))
         elif q["state"]!="done":
             if (q["retry"] or "")<=now:
@@ -91,7 +91,7 @@ def settle(local,row,records,ok,status):
     """Remember the result for one version of a finding, whoever started the run."""
     if status in research.STOPPED-{"no_records","scores_only"} or research.OUTAGE.fullmatch(status):
         return  # That says nothing about this finding.
-    now, inputs = research.now(), research.inputs("triage",research.refs_of(records),row["exposure"])
+    now, inputs = research.now(), research.inputs("triage",research.refs_of(records),research.situation(row))
     with monitor.db(local) as c:
         _queue(c)
         q = c.execute("SELECT * FROM queue WHERE id=? AND at=? AND inputs=?",(row["id"],row["at"],inputs)).fetchone()
@@ -171,7 +171,7 @@ def advance(path,local,assets):
             if skipped==3:  # NVD limits requests; the next pass continues
                 return dict(result,cve=None)
             continue
-        notes, status = research.investigate(local,row["cve"],records,row["exposure"],finding=(row["id"],row["at"]))
+        notes, status = research.investigate(local,row["cve"],records,research.situation(row),finding=(row["id"],row["at"]))
         settle(local,row,records,bool(notes),status)
         result = dict(cve=row["cve"],id=row["id"],status=status)
         if status in ("off","budget","not_configured"):
@@ -388,7 +388,7 @@ def vulnerability(workspace,url):
                 elsewhere=deployment.elsewhere(local,assets,{(r["ecosystem"],r["package"]) for r in latest},
                                                {r["target_id"] for r in latest}),versions=watch.versions(local,key),
                 knowledge=research.product_notes(local,feeds_) if agents else [],
-                notes=research.suggestions(local,key,feeds_,[(r["id"],r["at"],r["exposure"]) for r in decisions
+                notes=research.suggestions(local,key,feeds_,[(r["id"],r["at"],research.situation(r)) for r in decisions
                                                             if r["latest"]]) if agents else [],
                 settings=dict(agents=agents))
 
@@ -416,7 +416,7 @@ def check_connection(source):
 
 def finding(local,assets,ident):
     """The current version of one finding, or None."""
-    rows = review.project(local,watch.timeline(local,assets,latest=True,ident=ident))
+    rows = evaluation.rows(local,assets,latest=True,ident=ident)
     return next((r for r in rows if r["latest"] and r["id"]==ident),None)
 
 
@@ -429,11 +429,12 @@ def adopted(local,assets,body):
     if not row or row["at"]!=body["at"] or not isinstance(chosen,list) or len(chosen)>2:
         raise ValueError("reload the latest finding")
     records = research.known(local,row["cve"],monitor.read(feed(),row["cve"]))
-    return [research.adopt(local,row["cve"],records,(row["id"],row["at"],row["exposure"]),n["run"],n["index"])
+    return [research.adopt(local,row["cve"],records,(row["id"],row["at"],research.situation(row)),n["run"],n["index"])
             for n in chosen]
 
 
 def confirm(local,assets,body,valid):
+    key = (finding(local,assets,body["id"]) or {}).get("cve","")
     try:
         notes = adopted(local,assets,body)
     except ValueError:
@@ -443,6 +444,8 @@ def confirm(local,assets,body,valid):
     review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
                    "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"),
                    notes,seen=body["seen"])
+    for n in notes:
+        research.judge(local,key,n["run"],n["index"],(body["id"],body["at"]),"accepted","Used in a confirmed review")
 
 
 def update(workspace,body):
@@ -469,6 +472,17 @@ def update(workspace,body):
         except review.Conflict as exc:
             return {"ok":False,"conflict":exc.record}
         return {"ok":True}
+    if body.get("action")=="judge":
+        watch.setup(local)
+        try:
+            row = finding(local,assets,body["id"]) if body.get("id") else None
+            if body.get("id") and (not row or row["at"]!=body.get("at")):
+                raise ValueError("the finding changed, reload and try again")
+            research.judge(local,body.get("cve"),body.get("run"),body.get("index"),(row["id"],row["at"]) if row else ("",""),
+                           body.get("state"),body.get("reason",""))
+        except ValueError as exc:
+            return {"ok":False,"errors":[str(exc)[:1].upper()+str(exc)[1:]]}
+        return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")
     if "automatic" in body:
@@ -490,9 +504,9 @@ def update(workspace,body):
     if row is None:
         notes, status = research.attempt(local,key,records)  # answers nothing about an asset
         return {"notes":notes,"status":status}
-    notes, status = research.investigate(local,key,records,row["exposure"],finding=(row["id"],row["at"]))
+    notes, status = research.investigate(local,key,records,research.situation(row),finding=(row["id"],row["at"]))
     settle(local,row,records,bool(notes),status)
     after = finding(local,targets.load_targets(workspace),row["id"])
-    if not after or (after["at"],after["exposure"])!=(row["at"],row["exposure"]):
+    if not after or (after["at"],research.situation(after))!=(row["at"],research.situation(row)):
         return {"notes":[],"status":"changed"}  # the answer describes an asset as it was before
     return {"notes":notes,"status":status}

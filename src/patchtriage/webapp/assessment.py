@@ -31,7 +31,7 @@ def slim(row):
     return dict(row, applicability={k: a[k] for k in SLIM} | dict(
                     ready=len(a["candidates"]), gaps=len(a["gaps"]), documents=sorted({s["document"] for s in a["statements"]
                                                                                      if s["level"] != "other"})),
-                reachability=dict(overall=r["overall"], collected=r["collected"]), decisions=[])
+                reachability={k: r[k] for k in ("overall", "collected", "origins", "facts")}, decisions=[])
 
 
 def documents(path, rows):

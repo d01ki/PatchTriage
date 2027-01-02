@@ -84,6 +84,15 @@ def _route(route, facts, product, at):
             "evidence": sorted(set(route["evidence"]) | used), "open": gaps}
 
 
+def _shared(facts):
+    """Settings on which every record about the component agrees, as fixed words."""
+    known = {}
+    for name in ("code_present", "feature_enabled", "loaded", "patched", "code_path"):
+        values = {p[name] for p in facts["components"]}
+        known[name] = values.pop() if len(values) == 1 else "unknown"
+    return dict(known, controls=sorted({c["kind"] for r in facts["routes"] for c in r["controls"]}))
+
+
 def evaluate(facts, product, at):
     """``facts`` from ``deployment.relevant``. The same facts always give the same answer."""
     routes = [_route(r, facts, product, at) for r in facts["routes"]]
@@ -108,7 +117,7 @@ def evaluate(facts, product, at):
     # Open points of the most likely route come first.
     ranked = sorted(routes, key=lambda r: (("reachable", "possible", "unknown", "unreachable").index(r["verdict"]), r["id"]))
     asked = [q for r in ranked for q in r["open"]] + questions
-    return dict(overall=overall, routes=routes, origins=origins, questions=list(dict.fromkeys(asked))[:8], note=NOTE,
+    return dict(overall=overall, routes=routes, origins=origins, questions=list(dict.fromkeys(asked))[:8], note=NOTE, facts=_shared(facts),
                 collected=bool(facts["routes"] or facts["components"]))
 
 
