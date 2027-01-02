@@ -6,7 +6,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
-from .. import config, feeds, monitor, policy, recheck, research, review, targets, watch
+from .. import config, deployment, evaluation, feeds, monitor, policy, recheck, research, review, targets, watch
+from . import assessment
 
 log = logging.getLogger(__name__)
 ACTIVE = False
@@ -49,7 +50,7 @@ def unanswered(rows):
     Mission and safety impact are known only to the analyst, and exploitation
     comes from the collectors. Research for these alone would only use the limit.
     """
-    rows = [r for r in rows if r["latest"] and r["missing"] and r["editable"]]
+    rows = [r for r in rows if r["latest"] and r["missing"] and r["editable"] and not r.get("excluded")]
     split = {True:[],False:[]}
     for row in rows:
         split[not research.VALUES.keys().isdisjoint(row["missing"])].append(row)
@@ -150,7 +151,7 @@ def advance(path,local,assets):
     if research.remaining(local) <= 0:
         return dict(cve=None,status="budget")
     result, skipped, offline = dict(cve=None,status="done"), 0, False
-    for row in waiting(path,local,review.project(local,watch.timeline(local,assets,latest=True))):
+    for row in waiting(path,local,evaluation.rows(local,assets,latest=True)):
         records = monitor.read(path,row["cve"])
         if not offline:
             try:
@@ -254,8 +255,11 @@ def start(host,stop):
             try:
                 # Drain the backlog: a first NVD run adds tens of thousands of
                 # changes, and a KEV addition must not wait behind them.
+                changed = False
                 while watch.advance(local,path) and not stop.is_set():
-                    pass
+                    changed = True
+                if changed:  # record what the new evidence means for exclusions
+                    evaluation.rows(local,targets.load_targets(local.parent.parent.name),latest=True)
             except Exception as exc:
                 log.warning("Workspace refresh failed: %s",type(exc).__name__)
 
@@ -297,6 +301,7 @@ def register(workspace,target,findings):
     if not ACTIVE or not workspace or target.get("demo"):
         return
     try:
+        deployment.record(private(workspace),target)
         watch.capture(private(workspace),feed(),target,findings)
     except Exception as exc:
         log.warning("Continuous capture failed: %s",type(exc).__name__)
@@ -318,6 +323,8 @@ def state(workspace,url):
         local = private(workspace)
         watch.setup(local)
         return dict(agents=live(local) if os.getenv("PATCHTRIAGE_AGENTS")=="1" else None)
+    if "asset" in params:
+        return assessment.asset(workspace,private(workspace),params["asset"][0])
     page = params.get("page",["0"])[0]
     page = int(page) if page.isascii() and page.isdigit() and len(page)<6 else 0
     view = feeds.overview(feed(),query=params.get("q",[""])[0],
@@ -328,10 +335,12 @@ def state(workspace,url):
     assets = targets.load_targets(workspace)
     local = private(workspace)
     watch.setup(local)
-    rows = review.project(local,watch.timeline(local,assets,latest=True))
+    rows = evaluation.rows(local,assets,latest=True)
+    documents, settings = assessment.documents(local,rows), evaluation.profile(local)
+    rows = [assessment.slim(r) for r in rows]
     agents = None
     if os.getenv("PATCHTRIAGE_AGENTS")=="1":
-        open_ = [r for r in rows if r["latest"] and r["missing"] and not r["evidence"]]
+        open_ = [r for r in rows if r["latest"] and r["missing"] and not r["evidence"] and not r["excluded"]]
         ready = research.suggested(local,open_,evidence_refs(feed(),local,open_))
         for row in open_:
             row["suggested"] = row["id"] in ready
@@ -342,7 +351,7 @@ def state(workspace,url):
             row["knowledge"] = known
     return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
-                decisions=rows,agents=agents,activity=_activity(local,rows),
+                decisions=rows,excluded=evaluation.excluded(local,assets),documents=documents,profile=settings,agents=agents,activity=_activity(local,rows),
                 rechecks=recheck.status(local,assets,lambda t: targets.summary_path(t["id"],workspace).exists())
                     if recheck.enabled() else [],
                 settings=dict(recheck=recheck.enabled(),container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
@@ -366,13 +375,18 @@ def vulnerability(workspace,url):
         raise ValueError("invalid CVE")
     local = private(workspace)
     watch.setup(local)
-    rows = watch.timeline(local,targets.load_targets(workspace),cve=key,limit=limit)
+    assets = targets.load_targets(workspace)
     feeds_ = monitor.read(feed(),key)
     agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
     if agents:
         feeds_ = research.known(local,key,feeds_)
-    decisions = review.project(local,rows,detail=True)
-    return dict(cve=key,feeds=feeds_,decisions=decisions,versions=watch.versions(local,key),
+    decisions = evaluation.rows(local,assets,detail=True,cve=key,limit=limit)
+    latest = [r for r in decisions if r["latest"]]
+    for row in latest:
+        row["changes"] = evaluation.changes(local,row["id"])
+    return dict(cve=key,feeds=feeds_,decisions=decisions,
+                elsewhere=deployment.elsewhere(local,assets,{(r["ecosystem"],r["package"]) for r in latest},
+                                               {r["target_id"] for r in latest}),versions=watch.versions(local,key),
                 knowledge=research.product_notes(local,feeds_) if agents else [],
                 notes=research.suggestions(local,key,feeds_,[(r["id"],r["at"],r["exposure"]) for r in decisions
                                                             if r["latest"]]) if agents else [],
@@ -443,6 +457,8 @@ def update(workspace,body):
         _wake.set()
         return {"ok":True}
     local = private(workspace)
+    if body.get("action") in assessment.ACTIONS:
+        return assessment.update(workspace,local,body)
     assets = targets.load_targets(workspace)
     if body.get("action")=="review":
         valid = {(t["id"],t.get("input_revision",0)) for t in assets}
