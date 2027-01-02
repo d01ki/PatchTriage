@@ -243,3 +243,13 @@ def test_a_check_from_an_older_database_has_no_coverage(world):
     with monitor.db(continuous.private(SESSION)) as c:
         c.execute("ALTER TABLE rechecks DROP COLUMN checked")
     assert continuous.state(SESSION, "/api/monitor")["rechecks"][0]["coverage"] == ""
+
+
+def test_a_package_whose_query_failed_counts_as_not_checked(world):
+    """An outage must not read as an SBOM without packages."""
+    world.triage()
+    world.age()
+    world.down = True
+    world.run()
+    row = continuous.state(SESSION, "/api/monitor")["rechecks"][0]
+    assert (row["state"], row["coverage"], row["checked"], row["unchecked"]) == ("partial", "none", 0, 1)

@@ -120,8 +120,10 @@ class RulesBackend(SSVCBackend):
 
 # Text read from a scan file can name internal packages and projects. Only text
 # that PatchTriage fetched from a public source itself is known to be public.
-_PUBLIC_ID = re.compile(r"(?:CVE|GHSA|PYSEC|RUSTSEC|GO|OSV|MAL|DSA|DLA|DEBIAN|USN|UBUNTU|ALPINE|ALAS|ALSA|RHSA|RLSA|SUSE|CGA)"
-                        r"[-:][A-Z0-9:.\-]{3,40}", re.I)
+_PUBLIC_ID = re.compile(
+    r"CVE-\d{4}-\d{4,7}|(?:GHSA|CGA)(?:-[23456789cfghjmpqrvwx]{4}){3}|"
+    r"(?:PYSEC|RUSTSEC|GO|OSV|MAL|DSA|DLA|USN|ALAS\d{0,4}|ALSA|RHSA|RLSA|SUSE-SU)-\d[\d:.\-]{0,20}|"
+    r"(?:DEBIAN|UBUNTU|ALPINE)-CVE-\d{4}-\d{4,7}", re.I)
 _VERSION_WORDS = {"alpha", "beta", "rc", "dev", "post", "pre", "preview", "final", "ga", "release", "jre", "el",
                   "deb", "ubuntu", "build", "lts", "sp", "incompatible"}
 _ECOSYSTEMS = {"npm", "pypi", "golang", "maven", "nuget", "rubygems", "crates.io", "packagist", "githubactions",

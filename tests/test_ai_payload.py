@@ -75,3 +75,12 @@ def test_a_package_named_by_a_vendor_advisory_is_public():
     payload = json.loads(engine._finding_payload(finding))
     assert payload["package"]["name"] == "openssl" and payload["description"] == ""
 
+
+
+@pytest.mark.parametrize("value,public", [
+    (CVE, True), ("GHSA-35jh-r3h4-6jhm", True), ("RHSA-2024:1234", True), ("DSA-5555-1", True), ("PYSEC-2024-12", True),
+    ("UBUNTU-CVE-2024-3094", True), ("ALAS2-2024-1234", True), ("SUSE-SU-2024:1234-1", True), ("GO-2024-1234", True),
+    ("GO-ACME-BILLING", False), ("OSV-ACME", False), ("CVE-2026-1000-ACME", False), ("GHSA-acme-billing-core", False)])
+def test_only_the_shape_of_a_real_advisory_id_is_public(value, public):
+    finding = dedup(list(grype()))[0].model_copy(update={"vuln_id": value})
+    assert (json.loads(engine._finding_payload(finding))["vuln_id"] == value) is public

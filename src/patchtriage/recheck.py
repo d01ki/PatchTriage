@@ -110,7 +110,8 @@ def check(path, feed, target, asset, load, enrich, now=None):
     partial = bool(coverage.failed_components or coverage.vulnerability_details_failed
                    or coverage.unreachable_versions)
     _record(path, target, state="partial" if partial else "ok", found=len(fresh),
-            unchecked=coverage.unqueryable_components, checked=coverage.queried_components,
+            unchecked=coverage.unqueryable_components + coverage.failed_components,
+            checked=coverage.queried_components,
             **({} if partial else dict(success=now.isoformat(), failures=0,
                                        next=(now + INTERVAL).isoformat())))
     return len(fresh)

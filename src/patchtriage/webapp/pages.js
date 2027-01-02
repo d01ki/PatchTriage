@@ -338,7 +338,7 @@ function note(parent,n,row,feeds){
  cite(box,n,feeds)
  if(!row||n.conflict||!n.current||n.finding!==row.id)return
  const key={automatable:'auto',reachability:'reach'}[n.field]
- if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
+ if(key&&row.latest&&(key!=='auto'||row.editable!==false))button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
  if(n.field==='system_exposure')button(box,'Set in Assets',()=>openAsset(row.target_id),{kind:'small'})
 }
 
@@ -498,7 +498,7 @@ function sbomChecks(data){
  if(!data.rechecks.length){el(box,'p','No assets yet.','quiet');return}
  table(box,['Asset','Status','Last complete check','New in last check','Checked','Next'],data.rechecks,(r,[name,state,last,found,checked,next])=>{
   el(name,'strong',r.name);dotLabel(state,...(r.coverage==='none'&&r.state==='ok'?['Nothing could be checked','var(--amber)']:checkStates[r.state]));el(last,'span',r.success?stamp(r.success):'—')
-  el(found,'span',r.coverage==='none'?'—':fmt(r.found),'num');const u=el(checked,'span',covered[r.coverage]?.(r)||'—');u.title='The others have no usable version or ecosystem'
+  el(found,'span',r.coverage==='none'?'—':fmt(r.found),'num');const u=el(checked,'span',covered[r.coverage]?.(r)||'—');u.title='The others have no usable version or ecosystem, or OSV.dev did not answer for them'
   el(next,'span',r.next&&r.state!=='running'?until(r.next):'—')
  })
  const row=el(box,'div',null,'row'),b=button(row,'Check now',async()=>{

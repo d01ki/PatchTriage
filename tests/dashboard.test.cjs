@@ -182,6 +182,6 @@ test('held and differing inputs are explained and cannot be edited', async () =>
   assert.match(app.main.text,/AU:Y.*earlier record.*NVD now publishes: AU:N/s);assert.match(app.main.text,/changed or removed: CVSS vector/);
   assert.match(app.main.text,/All reviews \(1\).*old proof/s);
   const selects=a=>a.main.all(n=>n.tag==='select').length,editable=selects(app);
-  const held=await openDetail([],'a',null,null,row=>Object.assign(row,{withdrawn:true,editable:false,outcomes:undefined}));
-  assert.match(held.main.text,/Automatable cannot be edited/);assert.equal(selects(held),editable-1);
+  const held=await openDetail([aiNote('a','yes')],'a',null,null,row=>Object.assign(row,{withdrawn:true,editable:false,outcomes:undefined}));
+  assert.match(held.main.text,/Automatable cannot be edited/);assert.equal(selects(held),editable-1);assert.equal(held.uses().length,0);
 });
