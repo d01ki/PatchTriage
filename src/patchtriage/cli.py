@@ -1258,6 +1258,77 @@ def verify(
         raise typer.Exit(code=1)
 
 
+def _workspaces(folder: Optional[Path]) -> list[Path]:
+    from . import config
+    root = (folder or config.config_dir()) / "sessions"
+    return sorted(root.glob("*/targets/decisions.sqlite3"))
+
+
+@app.command()
+def replay(
+    folder: Optional[Path] = typer.Option(None, help="A backup folder. Default: the data of this computer"),
+):
+    """Repeat every stored console decision from its saved inputs, offline and without AI."""
+    from . import evaluation
+
+    total, wrong = 0, []
+    for path in _workspaces(folder):
+        count, found = evaluation.replay(path)
+        total += count
+        wrong += [f"{path.parent.parent.name[:8]}: {text}" for text in found]
+    console.print(f"{total} stored results repeated, {len(wrong)} different")
+    for text in wrong[:50]:
+        console.print(escape(text))
+    if wrong:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def backup(folder: Path = typer.Argument(..., help="A new folder for the copy")):
+    """Copy the collected intelligence and every workspace. Keys are left out."""
+    import shutil
+
+    from . import config, monitor
+
+    # Windows: both need the same long-path form, or the comparison below fails.
+    root = config.filesystem_path(config.config_dir().resolve())
+    target = config.filesystem_path(folder.resolve())
+    if target.exists() or target.is_relative_to(root):
+        console.print("[red]Choose a folder that does not exist yet, outside the data folder.[/red]")
+        raise typer.Exit(code=1)
+    target.mkdir(mode=0o700, parents=True)
+    found = sorted([*root.glob("*.sqlite3"), *(root / "sessions").rglob("*")])
+    for path in found:
+        copy = target / path.relative_to(root)
+        if path.is_symlink() or not path.is_file() or path.name.endswith(("-wal", "-shm", "-journal")):
+            continue
+        copy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.suffix == ".sqlite3":
+            monitor.backup(path, copy)
+        else:
+            shutil.copyfile(path, copy)
+            copy.chmod(0o600)
+    console.print(f"Backup of {len(_workspaces(target))} workspaces: [bold]{escape(str(folder.resolve()))}[/bold]")
+    console.print("To restore, stop PatchTriage and copy its content back into the data folder.")
+
+
+@app.command("vex-check")
+def vex_check(file: Path = typer.Argument(..., exists=True, dir_okay=False, help="An OpenVEX JSON file")):
+    """Check an OpenVEX document without storing it. Links in it are not opened."""
+    from . import vex
+
+    try:
+        found = vex.parse(file.read_text(encoding="utf-8") if file.stat().st_size <= vex.MAX_BYTES else " " * (vex.MAX_BYTES + 1))
+    except UnicodeDecodeError:
+        console.print("[red]The file is not UTF-8 text.[/red]")
+        raise typer.Exit(code=1) from None
+    except vex.Invalid as exc:
+        for text in exc.errors:
+            console.print(f"[red]{escape(text)}[/red]")
+        raise typer.Exit(code=1) from None
+    console.print(f"Valid OpenVEX: {len(found['statements'])} statements by {escape(found['author'])}, version {found['version']}")
+
+
 @app.command()
 def demo(
     html: Path = typer.Option(Path("demo_report.html"), help="HTML output path"),

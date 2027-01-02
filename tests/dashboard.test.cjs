@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const webapp = path.join(__dirname, '../src/patchtriage/webapp');
-const script = '(()=>{' + ['icons.js','ui.js','overview.js','pages.js','console.js']
+const script = '(()=>{' + ['icons.js','ui.js','overview.js','pages.js','evidence.js','console.js']
   .map(name => fs.readFileSync(path.join(webapp, name), 'utf8')).join('\n') + '})()';
 
 class Element {
@@ -156,11 +156,11 @@ test('a suggestion is offered only for the asset it was made for', async () => {
 test('a suggestion keeps what the analyst wrote and is sent as its origin', async () => {
   const writes=[],app=await openDetail([aiNote('a','yes'),aiNote('a','no',{run:3,caution:'The quoted sentence contains "no".'})],'a',writes);
   assert.match(app.main.text,/meaning is not verified.*contains "no"/s);
-  const input=app.main.all(n=>n.tag==='input')[0];input.focus=()=>{};input.value='ticket 42';
+  const input=app.main.all(n=>n.tag==='input'&&/^Trace/.test(n.placeholder))[0];input.focus=()=>{};input.value='ticket 42';
   const origin=()=>app.main.all(n=>n.textContent==='Started from a suggestion').length;
   app.uses()[0].onclick();app.uses()[1].onclick();
   assert.equal(input.value,'ticket 42');assert.equal(origin(),1);
-  const submit=()=>app.main.all(n=>n.tag==='form')[0].onsubmit({preventDefault(){}});
+  const submit=()=>app.main.all(n=>n.tag==='form'&&n.all(c=>/^Trace/.test(c.placeholder)).length)[0].onsubmit({preventDefault(){}});
   await submit();
   assert.deepEqual(writes[0].adopted,[{run:3,index:0}]);assert.equal(writes[0].auto,'no');assert.equal(writes[0].evidence,'ticket 42');
 });
@@ -168,8 +168,8 @@ test('a suggestion keeps what the analyst wrote and is sent as its origin', asyn
 test('a review that another page saved first is shown and the text is kept', async () => {
   const record={seq:4,saved:'2026-01-02T00:00:00Z',at:'2026-01-02T00:00:01Z',reach:'reachable',code_path:'called',auto:'no',evidence:'first analyst',decision:'Defer'};
   const replies=[{ok:false,conflict:record},{ok:true}],writes=[],app=await openDetail([],'a',writes,()=>replies.shift());
-  const input=app.main.all(n=>n.tag==='input')[0];input.value='second analyst';
-  const form=app.main.all(n=>n.tag==='form')[0];
+  const input=app.main.all(n=>n.tag==='input'&&/^Trace/.test(n.placeholder))[0];input.value='second analyst';
+  const form=app.main.all(n=>n.tag==='form'&&n.all(c=>/^Trace/.test(c.placeholder)).length)[0];
   await form.onsubmit({preventDefault(){}});
   assert.match(app.main.text,/Another review was saved first.*first analyst.*now Defer/s);assert.equal(input.value,'second analyst');
   await form.onsubmit({preventDefault(){}});
@@ -185,4 +185,25 @@ test('held and differing inputs are explained and cannot be edited', async () =>
   const selects=a=>a.main.all(n=>n.tag==='select').length,editable=selects(app);
   const held=await openDetail([aiNote('a','yes')],'a',null,null,row=>Object.assign(row,{withdrawn:true,editable:false,outcomes:undefined}));
   assert.match(held.main.text,/Automatable cannot be edited/);assert.equal(selects(held),editable-1);assert.equal(held.uses().length,0);
+});
+
+test('evidence pages show hostile documents as text and name every saving problem', async () => {
+  const evil='<img src=x onerror=alert(1)>',match={id:'f',cve:'CVE-2020-1234',target:evil,package:'p',version:'1',level:'exact',why:'',status:'not_affected',candidate:'k',at:'a',seen:0,deployment:0};
+  const document={hash:'h'.repeat(64),state:'approved',author:evil,id:evil,version:1,timestamp:'2026-01-01T00:00:00Z',statements:1,assets:1,more:0,events:[],matches:[match]};
+  const state={...sample(),assets:[{id:'a',name:evil,revision:0,product:{}}],documents:[document],excluded:[]},writes=[];
+  const app=start(()=>ok(state),'','/evidence',writes,()=>({ok:false,errors:['First '+evil,'Second']}));await settle();
+  assert.match(app.main.text,/Evidence and VEX.*<img src=x/s);assert.match(app.main.text,/Exclude 1 finding/);
+  const form=app.main.all(n=>n.tag==='form'&&/Exclude 1 finding/.test(n.text))[0];await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(writes[0].items,[{id:'f',at:'a',seen:0,deployment:0,candidates:['k']}]);
+  assert.equal(app.main.all(n=>n.className==='form-error').length,2);
+});
+
+test('excluded findings are counted apart and a new KEV entry asks for another look', async () => {
+  const row=(id,more)=>({id,cve:'CVE-2020-000'+id,target:'t',package:'p',version:'1',latest:true,decision:'Defer',reach:'unknown',review:false,evidence:'',missing:[],...more});
+  const gone={id:'2',cve:'CVE-2020-0002',target:'t',package:'p',version:'1',status:'not_affected',state:'active',approver:'me',at:'2026-01-01',expires:'2026-04-01',why:[],basis:{candidates:[]}};
+  const data={...sample(),decisions:[row('1'),row('2',{excluded:gone,review:true})],excluded:[gone]};
+  const app=start(()=>ok(data),'','/triage');await settle();
+  const chip=name=>app.main.all(n=>n.className==='outcome-chip'&&n.text.includes(name))[0];
+  assert.match(chip('Defer').text,/ 1/);assert.match(chip('Needs review').text,/ 1/);assert.match(chip('Excluded').text,/ 1/);
+  chip('Needs review').onclick();assert.match(app.main.text,/CVE-2020-0002/);
 });

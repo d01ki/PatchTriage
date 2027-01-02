@@ -1,0 +1,27 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "container",
+      "name": "example-storefront",
+      "version": "2.0.0",
+      "purl": "pkg:oci/example-storefront@2.0.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd6c7810c87a5d83a97458703ec904feedd3d124f9a00d6707ae2f75df4acd49"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "lodash",
+      "version": "4.17.20",
+      "purl": "pkg:npm/lodash@4.17.20"
+    }
+  ]
+}

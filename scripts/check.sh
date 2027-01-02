@@ -23,6 +23,7 @@ start whitespace git diff --check HEAD
 if has playwright; then
   start browser_replay python tests/browser_replay.py
   start browser_visual python tests/browser_visual.py
+  start browser_evidence python tests/browser_evidence.py
 else
   skip browser "Playwright is not installed"
 fi

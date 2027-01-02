@@ -18,7 +18,8 @@ from patchtriage import monitor
 from patchtriage.webapp import continuous, server
 
 PAGES = {"overview": "", "intelligence": "intelligence", "assets": "assets", "triage": "triage",
-         "activity": "activity", "settings": "settings", "vulnerability": "vulnerability?cve=CVE-2026-48102"}
+         "activity": "activity", "settings": "settings", "vulnerability": "vulnerability?cve=CVE-2026-48102",
+         "evidence": "evidence"}
 DESKTOP = ((1440, 900), (1920, 1080))
 SMALL = ((1152, 800), (820, 1100), (390, 844))
 SESSION = "a" * 32

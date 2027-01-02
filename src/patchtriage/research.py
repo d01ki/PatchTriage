@@ -10,16 +10,14 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import policy
 from .pricing import estimate
 from . import monitor
+from .evidence_validation import CHECKS, FIELDS, VALUES, Note, _plain, accept, caution, cited, contradiction  # noqa: F401 (shared names)
 from .monitor import UTC, CVE, db, dump, digest
 
-PROMPT = "6"  # shown with each request; a pinned test notices a change without a new value
+PROMPT = "7"  # shown with each request; a pinned test notices a change without a new value
 ATTEMPTS = 2  # per input and UTC day, so one timeout does not block a finding
 STALLED = timedelta(minutes=15)  # longer than any provider timeout
 # The provider is at fault, not the finding: key, model, limit or connection.
@@ -33,72 +31,6 @@ SOURCES = ("kev","nvd","github","cve")  # the collected records that agents read
 
 def now():
     return datetime.now(UTC)
-
-
-class Note(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    field: Literal["product", "placement", "authentication", "feature", "versions", "condition",
-                   "impact", "alias", "reachability", "system_exposure", "automatable", "question"]
-    # The quote comes first, so a model finds the evidence before it concludes.
-    quote: str = Field(max_length=300)
-    value: str = Field(min_length=1,max_length=400)
-    evidence_ids: list[str] = Field(max_length=6)
-    confidence: Literal["low","medium","high"]
-    assumptions: str = Field(max_length=400)
-    missing: str = Field(max_length=400)
-
-
-def _plain(text):
-    return " ".join(str(text).split()).casefold()
-
-
-def cited(note, sources):
-    """The named records that contain the quote, or for an alias also the other name.
-
-    Empty when a text is missing. This stops invented evidence. It does not
-    show that the quote supports the value: an analyst has to read it.
-    """
-    quote = _plain(note.quote)
-    if note.field in VALUES and len(quote.split()) < 3:
-        return []  # a product name alone says nothing about an SSVC input
-    texts = [quote] + ([_plain(note.value)] if note.field == "alias" else [])
-    found = {t:[i for i in note.evidence_ids if any(t in _plain(v) for v in sources[i].values())] for t in texts}
-    if any(len(t) < 3 or not ids for t,ids in found.items()):
-        return []
-    return [i for i in note.evidence_ids if any(i in ids for ids in found.values())]
-
-
-# Words that can turn the meaning of a quote around.
-_LIMITS = re.compile(r"\b(?:no|not|non|never|none|neither|nor|without|cannot|unable|prevents?|unless|if|only|when|"
-                     r"requires?|unlikely|except)\b|n't\b",re.IGNORECASE)
-
-
-def caution(note, sources):
-    """A warning when the sentence around a quote is negated or has a condition."""
-    quote = _plain(note.quote)
-    for i in note.evidence_ids if quote else ():
-        for text in sources[i].values():
-            at = _plain(text).find(quote)
-            if at < 0:
-                continue
-            plain = _plain(text)
-            start = max(plain.rfind(stop,0,at)+2 if stop in plain[:at] else 0 for stop in (". ","; ","! ","? "))
-            end = re.search(r"[.;!?](?: |$)",plain[at+len(quote):])
-            sentence = plain[start:at+len(quote)+(end.start() if end else len(plain))]
-            word = _LIMITS.search(sentence)
-            if word:
-                return f'The quoted sentence contains "{word[0]}". Check that it supports this value.'
-    return ""
-
-
-FIELDS = {"intelligence":("product","placement","authentication","feature","versions","condition","impact","alias"),
-          "triage":("reachability","system_exposure","automatable","question")}
-VALUES = {"reachability":{"possible"},"system_exposure":{"small","controlled","open"},
-          "automatable":{"yes","no"}}
-# Conditions of an attack describe the product. Only a person knows the asset.
-CHECKS = {"authentication":"Who can sign in to the affected function on this asset?",
-          "feature":"Is this feature or setting in use on this asset?",
-          "versions":"Is the installed version in this range?"}
 
 
 def schema(role, sources):
@@ -120,63 +52,6 @@ def schema(role, sources):
     kinds.append(note(free,dict(type="string",description="One sentence of at most 25 words.")))
     return dict(type="object",required=["notes"],additionalProperties=False,
                 properties=dict(notes=dict(type="array",items=dict(anyOf=kinds) if len(kinds)>1 else kinds[0])))
-
-
-def _versions_found(note, sources):
-    """Whether every version number of the value is in the records it cites."""
-    text = " ".join(_plain(v) for i in note.evidence_ids for v in sources[i].values())
-    known = {t.rstrip(".") for t in re.findall(r"\d[\w.]*",text)}
-    wanted = {t.rstrip(".") for t in re.findall(r"\d[\w.]*",_plain(note.value))}
-    return bool(wanted) and wanted <= known
-
-
-def accept(raw, role, sources, dropped=None):
-    """The notes that pass every check. One bad note does not discard the others.
-
-    ``dropped`` collects how many notes failed which check.
-    """
-    dropped = Counter() if dropped is None else dropped
-    if not isinstance(raw,dict) or set(raw)!={"notes"} or not isinstance(raw["notes"],list):
-        raise ValueError("unexpected answer format")
-    kept = []
-    for item in raw["notes"][:20]:
-        try:
-            note = Note.model_validate(item)
-        except ValidationError:
-            dropped["wrong format"] += 1
-            continue
-        if note.field=="question":
-            if not note.value.rstrip().endswith("?"):
-                dropped["not a question"] += 1  # a claim in its place
-                continue
-            if not set(note.evidence_ids) <= sources.keys():
-                dropped["unknown record"] += 1
-                continue
-            if note.quote.strip() and not cited(note,sources):
-                note.quote = ""  # a question needs no evidence, but must not show a false one
-        if not note.evidence_ids:  # the quote itself shows where it comes from
-            quote = _plain(note.quote)
-            note.evidence_ids = [i for i,r in sources.items()
-                                 if len(quote)>=3 and any(quote in _plain(v) for v in r.values())][:6]
-        if note.field not in FIELDS[role] or note.value not in VALUES.get(note.field,{note.value}):
-            dropped["field or value not allowed"] += 1
-            continue
-        if not set(note.evidence_ids) <= sources.keys():
-            dropped["unknown record"] += 1
-            continue
-        if note.field != "question":
-            note.evidence_ids = cited(note,sources)  # only the records that say it
-            if not note.evidence_ids:
-                dropped["no matching quote"] += 1
-                continue
-        if note.field=="versions" and not _versions_found(note,sources):
-            dropped["version not in the record"] += 1
-            continue
-        note.missing = note.missing or CHECKS.get(note.field,"")
-        kept.append(note)
-    if not kept:
-        raise ValueError("no note is supported by its evidence")
-    return kept[:10]
 
 
 def prepare(path):
@@ -203,6 +78,8 @@ def prepare(path):
           updated TEXT, PRIMARY KEY(vendor,product,scope,cve))""")
         if "quote" not in {r[1] for r in c.execute("PRAGMA table_info(knowledge)")}:
             c.execute("ALTER TABLE knowledge ADD COLUMN quote TEXT DEFAULT ''")
+        c.execute("""CREATE TABLE IF NOT EXISTS judgements(seq INTEGER PRIMARY KEY, run INTEGER, item INTEGER,
+          finding TEXT, version TEXT, state TEXT, reason TEXT, at TEXT)""")
         c.execute("CREATE TABLE IF NOT EXISTS lookups(cve TEXT PRIMARY KEY,at TEXT,body TEXT)")
 
 
@@ -239,8 +116,42 @@ def _provider():
         return None
 
 
-def level(exposure):
+def level(context):
+    exposure = context.get("exposure") if isinstance(context,dict) else context
     return exposure if exposure in ("small","controlled","open") else "unknown"
+
+
+# Everything a model learns about an asset, besides the exposure. Each value is
+# one word of a fixed list: no name, address, version, route or free text.
+_ANSWER = {"yes","no","unknown"}
+ATTRIBUTES = {**{f"from_{o}":{"reachable","possible","unknown","unreachable"} for o in ("external","internal","local","user_action")},
+              "code_present":_ANSWER,"feature_enabled":_ANSWER,"loaded":_ANSWER,"patched":_ANSWER,
+              "code_path":{"called","not_called","unknown"},
+              "controls":{"waf","firewall","segmentation","authentication","sandbox","configuration","other"}}
+
+
+def situation(row):
+    """What an agent may know about the asset of a finding: its exposure, and recorded facts as fixed words."""
+    reach, facts = row.get("reachability") or {}, {}
+    if reach.get("collected"):
+        for origin,found in reach["origins"].items():
+            facts["from_"+origin] = found
+        facts = attributes({**facts,**reach["facts"]})
+    return dict(exposure=level(row["exposure"]),attributes=facts) if facts else row["exposure"]
+
+
+def attributes(facts):
+    """Only known names with known words. Anything else never leaves this computer."""
+    kept = {}
+    for name,allowed in ATTRIBUTES.items():
+        value = facts.get(name)
+        if name=="controls":
+            value = sorted({v for v in value or [] if v in allowed})
+        elif value not in allowed or value=="unknown":
+            value = None
+        if value:
+            kept[name] = value
+    return kept
 
 
 def instructions(role):
@@ -252,11 +163,14 @@ def instructions(role):
             "A note without a quote is discarded, except a question. "
             "No SSVC outcome and no priority: a fixed table decides. "
             "Use only these fields: "+", ".join(FIELDS[role])+
-            ". reachability: possible, only if a record says how input arrives. "
+            ". applicability: likely_affected if the described conditions fit asset_attributes, else needs_confirmation. "
+            "No answer of yours can exclude a finding. reachability: possible, only if a record says how input arrives. "
             "If it is unknown, ask the analyst a question that ends with a question mark. system_exposure: small, controlled or open. "
             "automatable: yes or no. Never infer blocked access from WAF or product category. "
             "intelligence_notes, if present, are hypotheses from another agent. Use them to "
             "find the relevant facts, but quote and cite public_records only. "
+            "asset_attributes, if present, are recorded facts about one asset. A missing one is not confirmed. "
+            "Ask first about the unconfirmed fact that matters most for applicability and reachability. "
             "Name in missing what an analyst has to check to confirm the value.")
     if role=="triage":
         # The other agent describes facts only. Small models quote the criteria as evidence.
@@ -272,12 +186,18 @@ def contract(role):
 
     Part of every fingerprint, so a changed contract never reuses an older answer.
     """
-    return digest([instructions(role),schema(role,{}),CHECKS])[:16]
+    return digest([instructions(role),schema(role,{}),CHECKS,policy.VERSION,{k:sorted(v) for k,v in ATTRIBUTES.items()}])[:16]
 
 
 def basis(role):
     """What is the same for every finding. Compute it once for a list."""
     return [_provider(),PROMPT,contract(role),role]
+
+
+def _sent(context):
+    """The part of a request that describes the asset."""
+    known = attributes(context.get("attributes") or {}) if isinstance(context,dict) else {}
+    return [level(context),known] if known else level(context)
 
 
 def inputs(role, refs, exposure=None, shared=None):
@@ -286,16 +206,46 @@ def inputs(role, refs, exposure=None, shared=None):
     ``refs`` are evidence IDs by source. Any change makes an answer outdated.
     """
     return digest([shared or basis(role),sorted(v for k,v in refs.items() if k in SOURCES),
-                   None if role=="intelligence" else level(exposure)])
+                   None if role=="intelligence" else _sent(exposure)])
 
 
 def refs_of(records):
     return {k:r["evidence_id"] for k,r in records.items() if k in SOURCES and not r.get("expired")}
 
 
-def _notes(row, finding, current):
+def _notes(row, finding, current, judged=None):
+    judged = judged or {}
     return [dict(n,run=row["id"],index=i,role=row["role"],at=row["at"],model=row["model"],
-                 finding=finding,current=current) for i,n in enumerate(json.loads(row["answer"]))]
+                 finding=finding,current=current,judgement=judged.get((row["id"],i,finding)))
+            for i,n in enumerate(json.loads(row["answer"]))]
+
+
+def _judged(c, key=None):
+    """The last judgement of each proposal."""
+    return {(r["run"],r["item"],r["finding"]):dict(state=r["state"],reason=r["reason"],at=r["at"]) for r in c.execute(
+        "SELECT judgements.* FROM judgements JOIN research ON research.id=run WHERE ? IS NULL OR cve=? ORDER BY seq",(key,key))}
+
+
+def judge(path, key, run, index, finding, state, reason):
+    """Keep what a person thinks of one proposal. It changes no input and no decision."""
+    if state not in ("accepted","rejected","held"):
+        raise ValueError("choose accepted, rejected or held")
+    if not isinstance(reason,str) or len(reason)>300 or (state!="accepted" and not reason.strip()):
+        raise ValueError("enter a reason of at most 300 characters")
+    prepare(path)
+    ident, version = finding
+    with db(path) as c:
+        row = c.execute("SELECT answer,role FROM research WHERE id=? AND cve=? AND status='ok'",(run,key)).fetchone()
+        if not row or type(index) is not int or not 0<=index<len(json.loads(row["answer"])):
+            raise ValueError("unknown proposal")
+        if (row["role"]=="triage") != bool(ident) or ident and not c.execute(
+                "SELECT 1 FROM steps WHERE run_id=? AND finding=? AND version=?",(run,ident,version)).fetchone():
+            raise ValueError("this proposal belongs to another finding")
+        last = _judged(c,key).get((run,index,ident))
+        if last and (last["state"],last["reason"])==(state,reason.strip()):
+            return
+        c.execute("INSERT INTO judgements(run,item,finding,version,state,reason,at) VALUES(?,?,?,?,?,?,?)",
+                  (run,index,ident,version,state,reason.strip(),now().isoformat()))
 
 
 def _latest(c, ident, version, expected):
@@ -314,19 +264,20 @@ def suggestions(path, key, records, findings=()):
     prepare(path)
     refs, result, used = refs_of(records), [], set()
     with db(path) as c:
+        judged = _judged(c,key)
         shared = c.execute("SELECT * FROM research WHERE cve=? AND role='intelligence' AND status='ok' "
                            "AND inputs=? ORDER BY id DESC LIMIT 1",(key,inputs("intelligence",refs))).fetchone()
         picked = [(shared,"")] + [(_latest(c,i,v,inputs("triage",refs,e)),i) for i,v,e in findings]
         for row, finding in picked:
             if row:
                 used.add(row["id"])
-                result += _notes(row,finding,True)
+                result += _notes(row,finding,True,judged)
         for row in c.execute("SELECT * FROM research WHERE cve=? AND status='ok' ORDER BY id DESC LIMIT 20",(key,)):
             if row["id"] in used:
                 continue
             links = [r[0] for r in c.execute("SELECT DISTINCT finding FROM steps WHERE run_id=? AND finding!=''",(row["id"],))]
             for finding in links if row["role"]=="triage" and links else [""]:
-                result += _notes(row,finding,False)
+                result += _notes(row,finding,False,judged)
     return result
 
 
@@ -336,9 +287,10 @@ def adopt(path, key, records, finding, run, index):
     ident, version, exposure = finding
     with db(path) as c:
         row = _latest(c,ident,version,inputs("triage",refs_of(records),exposure))
-    notes = _notes(row,ident,True) if row and row["id"]==run and row["cve"]==key else []
+        judged = _judged(c,key)
+    notes = _notes(row,ident,True,judged) if row and row["id"]==run and row["cve"]==key else []
     note = next((n for n in notes if n["index"]==index),None)
-    if not note or note["conflict"]:
+    if not note or note["conflict"] or (note["judgement"] or {}).get("state")=="rejected":
         raise ValueError("this suggestion is no longer current")
     return note
 
@@ -441,7 +393,7 @@ def suggested(path, rows, refs):
             "WHERE steps.role='triage' AND steps.status='ok' AND finding!=''")}
     known, shared = {a[0] for a in answers}, basis("triage")
     return {r["id"] for r in rows if r["id"] in known and
-            (r["id"],r["at"],inputs("triage",refs.get(r["cve"],{}),r["exposure"],shared)) in answers}
+            (r["id"],r["at"],inputs("triage",refs.get(r["cve"],{}),situation(r),shared)) in answers}
 
 
 def _lookup(path, key):
@@ -519,7 +471,9 @@ def investigations(path, limit=50):
     """
     prepare(path)
     with db(path) as c:
-        groups = {}
+        groups, judged = {}, {}
+        for (run,_,_),j in _judged(c).items():
+            judged.setdefault(run,Counter())[j["state"]] += 1
         for r in c.execute("SELECT steps.*,research.provider,research.model,research.version AS prompt,research.answer,"
                            "research.dropped,costs.cost_usd FROM steps LEFT JOIN research ON research.id=run_id "
                            "LEFT JOIN costs USING(run_id) WHERE inv IN "
@@ -541,7 +495,7 @@ def investigations(path, limit=50):
         costs = [Decimal(s["cost_usd"]) for s in paid if s["cost_usd"] is not None]
         view.append(dict(id=f'{steps[0]["cve"]}-{steps[0]["at"]}',cve=steps[0]["cve"],finding=steps[0]["finding"],at=steps[0]["at"],
                          cost_usd=str(sum(costs,Decimal(0))) if costs or not paid else None,
-                         unknown=len(paid)-len(costs),steps=[{k:s[k] for k in keys} for s in steps]))
+                         unknown=len(paid)-len(costs),steps=[dict({k:s[k] for k in keys},judged=dict(judged.get(s["run_id"],{}))) for s in steps]))
     return sorted(view,key=lambda v: v["at"],reverse=True)[:limit]
 
 
@@ -609,6 +563,8 @@ def _request(path, key, records, context, provider, notes):
     payload = dict(cve=key,public_records=sources,vulnerability_class=kind["label"])
     if context is not None:
         payload["exposure"] = level(context)
+        if isinstance(context,dict):
+            payload["asset_attributes"] = attributes(context.get("attributes") or {})
         payload["intelligence_notes"] = [
             {k:n[k] for k in ("field","value","quote","evidence_ids","confidence")} for n in notes]
     chosen = _provider()
@@ -647,11 +603,12 @@ def _request(path, key, records, context, provider, notes):
             model=model,system_prompt=instructions(role),payload=dump(payload),
             tool=dict(name="record_notes",description="Return provisional evidence",
                       input_schema=schema(role,sources)))
-        for n in accept(raw,role,sources,dropped):
+        kept = accept(raw,role,sources,dropped)
+        for n in kept:
             known = metrics.get(n.field)
             clash = known and known["value"]!=n.value
             answer.append(dict(n.model_dump(),conflict="Published metrics suggest "+known["value"]+". "
-                               +known["reason"] if clash else "",caution=caution(n,sources)))
+                               +known["reason"] if clash else "" if known else contradiction(n,kept),caution=caution(n,sources)))
         status = "ok"
     except Exception as exc:
         answer = []

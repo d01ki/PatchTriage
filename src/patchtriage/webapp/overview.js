@@ -65,13 +65,14 @@ function activity(parent,data){
  if(first>0)el(legend,'span','Collected since '+dayLabel(s.dates.slice(-chartDays)[first]),'quiet')
 }
 function decisions(parent,data,latest){
- const box=panel(parent,'SSVC decisions',{scope:'My assets',cls:'decisions'})
+ const out=data.decisions.filter(r=>r.latest&&r.excluded).length
+ const box=panel(parent,'SSVC decisions',{scope:'My assets'+(out?' · '+fmt(out)+' excluded':''),cls:'decisions'})
  donut(box,{total:latest.length,caption:latest.length===1?'Finding':'Findings',
   parts:priorities.map((label,i)=>({label,color:palette[i],count:latest.filter(r=>r.decision===label).length})),
   open:label=>openTriage({decision:label})})
 }
-function reviewBar(latest){
- const count=latest.filter(r=>r.review).length
+function reviewBar(data,latest){
+ const count=latest.filter(r=>r.review).length+rechecks(data).length
  const bar=el(root,'button',null,'review-bar'+(count?'':' clear'));bar.type='button'
  bar.onclick=()=>openTriage({review:'review'})
  icon(bar,'flag',22)
@@ -109,9 +110,9 @@ function findingTable(parent,rows,wide=false){
   const product=next();el(product,'span',row.package);if(wide)el(product,'span',row.version,'quiet')
   if(wide)el(next(),'span',row.target)
   const signals=next();evidence(signals,row);discovery(signals,row)
-  dotLabel(next(),...reaches[row.reach])
+  const way=next(),seen=row.reach==='unknown'&&row.reachability?.overall||row.reach;dotLabel(way,...(seen===row.reach?reaches:verdicts)[seen])
   const decision=next();decisionBadge(decision,row.decision);focusBadge(decision,row.policy)
-  if(wide){const s=next();row.review?badge(s,'Needs review','orange'):el(s,'span','Confirmed','quiet');suggestionBadge(s,row)}
+  if(wide){const s=next();if(row.excluded)badge(s,'Excluded','purple');if(row.overdue)badge(s,'Overdue','red');row.review?badge(s,'Needs review','orange'):el(s,'span','Confirmed','quiet');suggestionBadge(s,row)}
  },openFinding).className='findings'
 }
 function overview(data,latest){
@@ -124,6 +125,6 @@ function overview(data,latest){
  metrics(data)
  const charts=el(root,'div',null,'charts')
  activity(charts,data);decisions(charts,data,latest)
- reviewBar(latest)
+ reviewBar(data,latest)
  queue(data,latest)
 }

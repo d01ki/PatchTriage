@@ -48,6 +48,9 @@ flowchart TB
     MATCH -.->|unconfirmed inputs| IA
     TA -.->|quoted suggestions| REVIEW["Analyst review"]
     REVIEW -->|confirmed values only| SSVC
+    VEX["OpenVEX, build and<br/>route evidence (optional)"] --> APP["Applicability and<br/>reachability"]
+    MATCH --> APP
+    APP -->|exact match, approved| HIST
     SSVC --> HIST[("Decisions and history")]
   end
   ADB --> MATCH
@@ -60,7 +63,9 @@ flowchart TB
 
 Collection, matching and the SSVC table work without AI. Dotted lines exist only
 when the agents are on. Agents read public records and suggest inputs with a
-quote; a suggestion changes a decision only after an analyst confirms it. See
+quote; a suggestion changes a decision only after an analyst confirms it. A
+finding leaves the queue only with exact evidence for your build, the approval of
+a person and a review date: see [evidence-aware triage](docs/EVIDENCE.md). See also
 [what leaves your computer](docs/SECURITY.md#what-leaves-your-computer).
 
 ## Quick start (Windows PowerShell)
@@ -127,10 +132,10 @@ To look around first, select **Run the offline demo** in **Assets**.
 |---|---|
 | Overview | New CVEs, KEV additions, public PoCs, your SSVC results and the priority queue |
 | Intelligence | Every collected CVE, searchable without an SBOM |
-| Assets | Targets, evidence upload, triage results and reports |
-| Triage | Monitored findings; select one for its decision rationale, evidence, review form and history |
+| Assets | Targets, evidence upload, triage results and reports. **Evidence and VEX** holds builds, routes, settings and OpenVEX documents |
+| Triage | Priority queue, exclusion history and report; select a finding to see if it applies, what can reach it, why SSVC decided so, and what changed |
 | Agent Activity | Requests made by the optional AI agents |
-| Settings | Collector status and connection tests |
+| Settings | Collector status, connection tests and organization settings |
 
 A dash means not collected yet, `0` means collected with no match. AI and X are
 off by default, and X also requires a per-post rate and a daily USD limit. Set `PATCHTRIAGE_MONITOR=0` before
@@ -229,6 +234,8 @@ compliance attestation.
 - [Guide](docs/GUIDE.md) — SSVC model, CISA Vulnrichment, BOD 26-04, fleet
   import, continuous monitoring, scripted `run` options, dependency remediation, evidence connectors,
   AI backends, deployment, limits, development
+- [Evidence-aware triage](docs/EVIDENCE.md) — OpenVEX, asset details, reachability,
+  exclusions, organization settings, backup and restore
 - [Repository import and coverage model](docs/REPOSITORY_IMPORT.md)
 - [Reviewer validation protocol](docs/VALIDATION.md)
 - [Security of PatchTriage itself](docs/SECURITY.md)

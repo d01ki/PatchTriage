@@ -132,8 +132,8 @@ def test_a_long_history_does_not_slow_the_pages(space):
     assert set(page["versions"].values()) == {301}
     assert len(continuous.vulnerability("w", "/?cve=" + KEY + "&history=400")["decisions"]) == 602
     full = review.project(space.local, watch.timeline(space.local, space.assets))
-    assert [r for r in full if r["latest"]] == [
-        {k: v for k, v in r.items() if k != "suggested"} for r in view["decisions"]]
+    latest = [r for r in full if r["latest"]]
+    assert latest == [{k: r[k] for k in latest[0]} for r in view["decisions"]]
 
 
 # C04
@@ -171,5 +171,5 @@ def test_a_slow_model_does_not_hold_up_another_workspace(tmp_path, monkeypatch, 
     release.set()
 
 
-PINNED = ("6", "209c078e02870fb2", "932e79704772e736")
+PINNED = ("7", "f48813fa7ca391f1", "421c0a33d66e797a")
 PINNED_POLICY = ("1", "edc20d0f8791dfe5")

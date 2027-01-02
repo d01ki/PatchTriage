@@ -145,15 +145,60 @@ def suggestions(vector: str, kind: str) -> list[dict]:
     return []
 
 
-def evaluate(finding: Finding, assessment: dict) -> dict:
-    """The criteria applied to one assessed finding."""
+# An organization may change two things per class, and nothing else.
+DEFAULT_PROFILE = {"version": 0, "classes": {}}
+
+
+def profile_errors(classes) -> list[str]:
+    """What is wrong with an organization's settings. Unknown names and values are refused."""
+    if not isinstance(classes, dict):
+        return ["The settings must be one object with a class per key"]
+    errors = []
+    for key, entry in classes.items():
+        if key not in CLASSES:
+            errors.append(f"Unknown vulnerability class: {str(key)[:60]}")
+        elif not isinstance(entry, dict) or not entry:
+            errors.append(f"{key}: give focus, review_days or both")
+        else:
+            errors += [f"{key}: unknown setting {str(k)[:60]}" for k in entry if k not in ("focus", "review_days")]
+            if "focus" in entry and (not isinstance(entry["focus"], str) or entry["focus"] not in FOCUS):
+                errors.append(f"{key}: focus must be first, normal or watch")
+            if "review_days" in entry and (type(entry["review_days"]) is not int or not 1 <= entry["review_days"] <= 365):
+                errors.append(f"{key}: review_days must be a whole number from 1 to 365")
+    return errors
+
+
+def adjust(level: str, reason: str, kind: str, wanted: str | None, exploitation: str, exposure_confirmed: bool,
+           mission: str, mission_confirmed: bool) -> tuple[str, str]:
+    """An organization's attention for one class. The protections below always win."""
+    if not wanted or wanted == level:
+        return level, reason
+    asked = f"Organization setting for {CLASSES[kind]}: {FOCUS[wanted]}"
+    if exploitation == "active":
+        return level, reason
+    lower = RANK[wanted] < RANK[level]
+    if lower and not exposure_confirmed:
+        return level, reason + ". The organization setting does not apply while exposure is not confirmed"
+    stops = kind == "dos" and mission_confirmed and mission in ("mef_failure", "mission_failure")
+    if wanted == "watch" and (exploitation == "public_poc" or stops):
+        return "normal", asked + (", raised because a public exploit exists" if exploitation == "public_poc"
+                                  else ", raised because an outage stops an essential function")
+    return wanted, asked
+
+
+def evaluate(finding: Finding, assessment: dict, profile: dict | None = None) -> dict:
+    """The criteria applied to one assessed finding. ``profile`` holds the organization's settings."""
     e = finding.enrichment
     kind = classify(e.nvd_cvss_vector, e.cwe_ids)
     exposure, mission, auto = (assessment[k] for k in ("system_exposure", "mission_impact", "automatable"))
     level, reason = focus(kind["key"], assessment["exploitation"]["value"], exposure["value"],
                           not exposure["needs_confirmation"], mission["value"],
                           not mission["needs_confirmation"])
-    return {"version": VERSION, "class": kind["key"], "class_label": kind["label"],
+    profile = profile or DEFAULT_PROFILE
+    entry = profile["classes"].get(kind["key"], {})
+    level, reason = adjust(level, reason, kind["key"], entry.get("focus"), assessment["exploitation"]["value"],
+                           not exposure["needs_confirmation"], mission["value"], not mission["needs_confirmation"])
+    return {"version": VERSION, "profile": profile["version"], "review_days": entry.get("review_days"), "class": kind["key"], "class_label": kind["label"],
             "evidence": kind["evidence"], "focus": level, "focus_label": FOCUS[level], "reason": reason,
             "suggestions": suggestions(e.nvd_cvss_vector, kind["key"]) if auto["needs_confirmation"] else []}
 

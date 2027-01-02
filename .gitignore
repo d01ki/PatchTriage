@@ -24,3 +24,4 @@ verification_report.json
 /.agents/
 /.claude/
 /docs/continuous-triage/
+/docs/evidence-aware-triage/

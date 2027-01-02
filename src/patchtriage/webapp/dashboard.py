@@ -8,7 +8,7 @@ from importlib.resources import files
 
 from .page import INDEX_HTML
 
-ROUTES = ("/", "/monitor", "/intelligence", "/assets", "/triage", "/vulnerability",
+ROUTES = ("/", "/monitor", "/intelligence", "/assets", "/triage", "/vulnerability", "/evidence",
           "/activity", "/settings")
 
 try:
@@ -16,7 +16,7 @@ try:
 except PackageNotFoundError:
     _VERSION = "development"
 
-_SCRIPTS = ("icons.js", "ui.js", "overview.js", "pages.js", "console.js")
+_SCRIPTS = ("icons.js", "ui.js", "overview.js", "pages.js", "evidence.js", "console.js")
 
 
 def _read(name):
