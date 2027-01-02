@@ -69,6 +69,7 @@ test('the agent pipeline shows its state, queue and reasons', async () => {
   assert.ok(!next.disabled);
   [text]=await view({paused:new Date(Date.now()+6e5).toISOString()});assert.match(text,/Paused.*Automatic research continues in 10 min.*Last problem: API key rejected/s);
   [text,next]=await view({problem:'No AI provider is configured.'});assert.ok(text.includes('Setup needed')&&next.disabled);
+  [text,next]=await view({waiting:0,yours:3,queue:[]});assert.match(text,/3 findings only need inputs that agents cannot supply/);assert.ok(next.disabled);
   [text,next]=await view({left:0});assert.ok(text.includes('Daily limit reached')&&next.disabled);
 });
 

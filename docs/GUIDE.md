@@ -660,6 +660,13 @@ dependency and can be opened offline or attached to a review ticket.
 
 ## Reproducibility and reviewer verification
 
+The container image installs the exact Python packages of `docker/requirements.txt`,
+checked by hash, on a base image pinned by digest. The same commit therefore installs
+the same Python packages on any day. Git and Node.js come from Debian at build time and take
+its security fixes. An install with pip outside Docker uses the version ranges in
+`pyproject.toml`. To update the locked versions, run the command at the top of
+`docker/requirements.in`.
+
 Run the current engine's offline proof from a clean checkout:
 
 ```powershell
@@ -857,6 +864,10 @@ working. The page also shows the queue,
 the requests left today and the reason whenever a request gave no result.
 Findings with a checked suggestion carry an **AI note** mark in Triage.
 
+- The queue holds findings whose system exposure or automatable status is unconfirmed,
+  because agents can propose only these SSVC inputs. Mission and safety impact are
+  yours to set in Assets, and exploitation comes from the collectors. A finding that
+  lacks only those uses no requests. You can still research it from its page.
 - An older CVE outside the synchronized window is read from NVD by its ID.
 - An assessment belongs to one asset. Another asset with the same CVE shows its own
   suggestions, or none. Product notes come from public records and apply to all.

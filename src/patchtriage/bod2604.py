@@ -111,14 +111,6 @@ OUTCOMES = {
 }
 _URGENCY = {"FSU": 0, "60D": 1, "14D": 2, "3D": 3, "3DF": 4}
 
-OBLIGATION_LABELS = {
-    "remediate": "Remediate (patch, decommission, or otherwise eliminate)",
-    "remediate_at_next_major_upgrade":
-        "Remediate at the next scheduled major upgrade or rebuild",
-    "forensic_triage":
-        "Perform forensic triage per CISA's Forensic Triage Guidance",
-}
-
 DEADLINE_ANCHOR = (
     "Calendar days from the earlier of: CISA adding the CVE to KEV, or the "
     "agency identifying it on the asset and updating the CDM dashboards "

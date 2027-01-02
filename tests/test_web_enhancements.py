@@ -997,3 +997,14 @@ def test_public_import_request_carries_no_authorization(monkeypatch):
                 "https://github.com/acme/widget", client=client,
                 github_token=webserver._github_import_token())
     assert seen and "authorization" not in seen[0].headers
+
+
+def test_the_stylesheet_has_no_rules_for_removed_parts():
+    """Every class of page.css still occurs in the markup or a script of the interface."""
+    from patchtriage.webapp.dashboard import _SCRIPTS
+    web = Path(webserver.__file__).parent
+    css = re.sub(r"/\*.*?\*/|url\([^)]*\)", "", (web / "page.css").read_text(encoding="utf-8"), flags=re.S)
+    selectors = " ".join(re.findall(r"([^{};]+)\{", css))
+    used = "".join((web / name).read_text(encoding="utf-8") for name in ("page.py", "dashboard.py", *_SCRIPTS))
+    missing = {c for c in re.findall(r"\.([a-zA-Z][\w-]*)", selectors) if not re.search(rf"(?<![\w-]){c}(?![\w-])", used)}
+    assert missing <= {"out-of-cycle"}, missing  # built from the decision value

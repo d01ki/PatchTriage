@@ -162,7 +162,7 @@ def test_agent_answers(tmp_path, monkeypatch, name, note, status, conflict):
     path = tmp_path / "w.db"
     notes, _ = research.attempt(path, "CVE-2026-1000", RECORD, "secret-host", model, ("f", "1"))
     shown = research.suggestions(path, "CVE-2026-1000", RECORD, [("f", "1", "secret-host")])
-    assert research.activity(path)[0]["status"] == status
+    assert research.investigations(path)[0]["steps"][0]["status"] == status
     if status == "ok":
         assert notes[0]["conflict"].startswith(conflict) and bool(conflict) == bool(notes[0]["conflict"])
         assert shown[0]["value"] == note["value"] and shown[0]["current"]
@@ -177,10 +177,10 @@ def test_failed_answers_stop_after_two_attempts(tmp_path, monkeypatch):
         monkeypatch.setenv("PATCHTRIAGE_" + key, value)
     path, model = tmp_path / "w.db", Mock(usage=None)
     model.complete.side_effect = RuntimeError
-    assert research.propose(path, "CVE-2026-1000", RECORD, "open", model) == [] and not model.complete.called
+    assert research.attempt(path, "CVE-2026-1000", RECORD, "open", model)[0] == [] and not model.complete.called
     monkeypatch.setenv("PATCHTRIAGE_DAILY_CALLS", "10")
     for _ in range(4):
-        research.propose(path, "CVE-2026-1000", RECORD, "open", model)
+        research.attempt(path, "CVE-2026-1000", RECORD, "open", model)
     assert model.complete.call_count == research.ATTEMPTS and research.remaining(path) == 8
 
 
@@ -383,9 +383,9 @@ def test_a_request_cut_off_by_a_restart_is_not_shown_as_running(tmp_path, agents
     model.complete.side_effect = nested
     with pytest.raises(KeyboardInterrupt):
         research.attempt(path, "CVE-2026-1000", RECORD, None, model)
-    assert model.complete.call_count == 1 and research.activity(path)[0]["status"] == "running"
+    assert model.complete.call_count == 1 and research.investigations(path)[0]["steps"][0]["status"] == "running"
     research.interrupted(path)
-    assert research.activity(path)[0]["status"] == "Interrupted"
+    assert research.investigations(path)[0]["steps"][0]["status"] == "Interrupted"
 
 
 def test_the_console_choice_overrides_the_automatic_default(tmp_path, agents, monkeypatch):
