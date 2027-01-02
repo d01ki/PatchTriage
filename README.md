@@ -37,8 +37,6 @@ changes.
   </a>
 </p>
 
-[View full size](docs/triage-architecture.svg) · [Mermaid source](docs/triage-architecture.mmd)
-
 The two agents in purple are optional. Collection, matching and SSVC decisions
 work without AI. An analyst must confirm any AI suggestion before it affects a
 decision. SSVC sets the response category. Organization policy orders findings
