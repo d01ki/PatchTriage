@@ -1,0 +1,59 @@
+{
+  "format": "patchtriage-deployment/1",
+  "environment": "production",
+  "product": {
+    "purl": "pkg:oci/example-storefront@2.0.0",
+    "version": "2.0.0",
+    "digest": "sha256:dd6c7810c87a5d83a97458703ec904feedd3d124f9a00d6707ae2f75df4acd49"
+  },
+  "routes_complete": {
+    "external": "yes"
+  },
+  "routes": [
+    {
+      "id": "public-template",
+      "origin": "external",
+      "zone": "internet",
+      "entry": "POST /preview",
+      "service": "web",
+      "component": "lodash",
+      "allowed": "yes",
+      "authentication": "none",
+      "function": "_.template",
+      "code_path": "called",
+      "input_control": "yes",
+      "controls": [
+        {
+          "kind": "waf",
+          "target": "/preview",
+          "effective": "unknown"
+        }
+      ],
+      "evidence": [
+        "gateway-rules",
+        "trace"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "id": "gateway-rules",
+      "kind": "network",
+      "source": "Gateway rule export",
+      "scope": "Production gateway",
+      "observed": "2026-12-01",
+      "build": "sha256:dd6c7810c87a5d83a97458703ec904feedd3d124f9a00d6707ae2f75df4acd49",
+      "accepted": true,
+      "reason": "Compared with the running rules"
+    },
+    {
+      "id": "trace",
+      "kind": "runtime",
+      "source": "Request trace of the preview page",
+      "observed": "2026-12-01",
+      "build": "sha256:dd6c7810c87a5d83a97458703ec904feedd3d124f9a00d6707ae2f75df4acd49",
+      "accepted": true,
+      "reason": "The trace shows the call"
+    }
+  ]
+}

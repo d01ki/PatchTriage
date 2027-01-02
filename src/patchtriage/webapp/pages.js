@@ -65,8 +65,9 @@ function intelligence(data){
 /* Triage ------------------------------------------------------------------ */
 function triage(data,latest){
  const tools=pageHeader('Triage',data)
+ if(data.decisions.length)reportButtons(tools)
  button(tools,'Run triage',runTriage,{symbol:'play',kind:'primary run'})
- const chips=el(root,'div',null,'outcomes')
+ const again=rechecks(data),chips=el(root,'div',null,'outcomes')
  const chip=(label,count,color,on,pick)=>{
   const b=el(chips,'button',null,'outcome-chip');b.type='button';b.onclick=pick
   b.setAttribute('aria-pressed',on)
@@ -76,9 +77,12 @@ function triage(data,latest){
  priorities.forEach((label,i)=>{const on=triageFilter.decision===label
   chip(label,latest.filter(r=>r.decision===label).length,palette[i],on,()=>update({decision:on?'':label}))})
  const reviewing=triageFilter.review==='review'
- chip('Needs review',latest.filter(r=>r.review).length,'var(--orange)',reviewing,()=>update({review:reviewing?'':'review'}))
+ chip('Needs review',latest.filter(r=>r.review).length+again.length,'var(--orange)',reviewing,()=>update({review:reviewing?'':'review'}))
+ const out=(data.excluded||[]).filter(x=>x.state==='active').length
+ if(data.excluded?.length)chip('Excluded',out,'var(--purple)',false,()=>$('#exclusions').scrollIntoView({block:'start'}))
  const box=panel(root,null,{cls:'list'})
- if(!latest.length){
+ if(data.excluded?.length)exclusionHistory(root,data)
+ if(!latest.length&&!again.length){
   emptyState(box,'inbox','No monitored findings yet','Register an asset, attach its SBOM and run triage. Offline demo results stay in Assets.',[['Open Assets',()=>navigate('Assets')]])
   return
  }
@@ -91,7 +95,7 @@ function triage(data,latest){
  select(form,[['','All review states'],['review','Needs review'],['confirmed','Confirmed']],'Review status',triageFilter.review,v=>update({review:v}))
  select(form,[['','All focus levels'],['first','Act first'],['normal','Standard'],['watch','Watch']],'Focus',triageFilter.focus,v=>update({focus:v}))
  const q=triageFilter.q.toLowerCase()
- const rows=latest.filter(r=>(!triageFilter.decision||r.decision===triageFilter.decision)&&
+ const rows=(reviewing?[...latest,...again]:latest).filter(r=>(!triageFilter.decision||r.decision===triageFilter.decision)&&
   (!triageFilter.review||r.review===(triageFilter.review==='review'))&&
   (!triageFilter.focus||r.policy?.focus===triageFilter.focus)&&
   (!q||[r.cve,r.package,r.target].some(v=>v.toLowerCase().includes(q))))
@@ -121,7 +125,7 @@ function vulnerability(data){
  if(f.nvd?.poc?.length||f.exploitdb?.poc?.length||row?.poc)badge(signals,'PoC','blue')
  if(f.nvd?.cvss!=null)badge(signals,'CVSS '+f.nvd.cvss.toFixed(1))
  if(f.epss)badge(signals,'EPSS '+(100*f.epss.score).toFixed(1)+'%')
- if(row){decisionBadge(signals,row.decision);focusBadge(signals,row.policy);discovery(signals,row)}
+ if(row){decisionBadge(signals,row.decision);if(row.excluded)badge(signals,'Excluded','purple');focusBadge(signals,row.policy);discovery(signals,row)}
  const tools=el(head,'div',null,'tools');button(tools,'Refresh',refresh,{symbol:'refresh'})
  if(!known&&!row){
   emptyState(panel(root),'search','No record of '+data.cve,'It is not in the collected intelligence or in any monitored asset.',[['Back to Intelligence',()=>navigate('Intelligence')]])
@@ -130,7 +134,7 @@ function vulnerability(data){
  const summary=f.kev?.description||f.nvd?.description||f.cve?.title||f.github?.title
  if(summary)el(root,'p',summary,'lead')
  const grid=el(root,'div',null,'detail'+(row?'':' single')),main=el(grid,'div'),side=row?el(grid,'div'):null
- if(row){why(main,row);affected(side,latest,row);review(side,row,chosen);history(side,data.decisions.filter(r=>r.id===row.id),data.versions?.[row.id])}
+ if(row){applicabilityCard(main,data,row);routesCard(main,row);why(main,row);affected(side,latest,row);decideCard(side,row);review(side,row,chosen);changesCard(side,row);history(side,data.decisions.filter(r=>r.id===row.id),data.versions?.[row.id])}
  intelligenceCard(main,data)
  if(data.settings.agents)agentCard(main,data,chosen,latest.length)
 }
@@ -156,7 +160,8 @@ function why(parent,row){
  if(row.policy){
   el(list,'dt','Focus');const dd=el(list,'dd');el(dd,'strong',row.policy.focus_label);el(dd,'span',row.policy.reason)
   el(dd,'small','Vulnerability class: '+row.policy.class_label+'. '+row.policy.evidence.join('. ')+'.')
-  el(dd,'small','Orders findings with the same decision (criteria version '+row.policy.version+').')
+  el(dd,'small','Orders findings with the same decision (criteria version '+row.policy.version+(row.policy.profile?', organization settings '+row.policy.profile:'')+').'+(row.decision==='Scheduled'&&row.policy.focus==='first'?' Check it first within Scheduled.':''))
+  if(row.due)el(dd,'small','Review due '+day(row.due)+(row.overdue?', overdue':'')+'.')
  }
  for(const m of row.metrics||[]){
   el(list,'dt',m.key==='cwe'?'CWE used':'CVSS used');const dd=el(list,'dd');el(dd,'strong',m.used||'None');el(dd,'span','From '+m.source)
@@ -286,13 +291,13 @@ function agentCard(parent,data,row,assets){
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
    if(!r.notes.length)el(out,'p','No suggestion. '+agentReason(r.status)+'.','quiet')
-   for(const n of r.notes)note(out,n,row,data.feeds)
+   for(const n of r.notes)note(out,n,row,data.feeds,data.cve)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
  // Product notes fit every asset. Assessment notes belong to one of them.
  const notes=(data.notes||[]).filter(n=>!n.finding||n.finding===row?.id)
  const present=notes.filter(n=>n.current)
- for(const n of present)note(out,n,row,data.feeds)
+ for(const n of present)note(out,n,row,data.feeds,data.cve)
  const silent=Object.keys(noteNames).filter(k=>!present.some(n=>n.field===k))
  if(present.some(n=>n.role==='intelligence')&&silent.length)el(out,'p','Not stated in the records: '+silent.map(k=>noteNames[k].toLowerCase()).join(', ')+'.','quiet')
  run('Research product',{})
@@ -326,7 +331,7 @@ function showRecord(name,quote){
  section.focus();section.scrollIntoView({block:'center'})
 }
 const noteNames={authentication:'Sign-in needed',feature:'Feature or setting needed',versions:'Affected versions'}
-function note(parent,n,row,feeds){
+function note(parent,n,row,feeds,cve){
  const box=el(parent,'div',null,'note')
  el(box,'strong',(noteNames[n.field]||title(n.field.replaceAll('_',' ')))+': '+n.value);badge(box,n.confidence+' confidence')
  if(n.conflict)el(box,'p',n.conflict,'notice')
@@ -336,7 +341,8 @@ function note(parent,n,row,feeds){
  if(n.missing)el(box,'p','To check: '+n.missing)
  if(noteNames[n.field])el(box,'small','Describes the product, not your asset. It changes no input.')
  cite(box,n,feeds)
- if(!row||n.conflict||!n.current||n.finding!==row.id)return
+ judgement(box,n,row,cve)
+ if(!row||n.conflict||!n.current||n.finding!==row.id||n.judgement?.state==='rejected')return
  const key={automatable:'auto',reachability:'reach'}[n.field]
  if(key&&row.latest&&(key!=='auto'||row.editable!==false))button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
  if(n.field==='system_exposure')button(box,'Set in Assets',()=>openAsset(row.target_id),{kind:'small'})
@@ -434,6 +440,7 @@ function agentActivity(data){
    if(!['ok','running'].includes(r.status))el(body,'p',agentReason(r.status)+'.')
    const dropped=Object.entries(JSON.parse(r.dropped||'{}'))
    if(dropped.length)el(body,'p','Notes discarded: '+dropped.map(([why,n])=>fmt(n)+' '+why).join(', ')+'.','quiet')
+   const judged=Object.entries(r.judged||{});if(judged.length)el(body,'p','Your answers: '+judged.map(([state,n])=>fmt(n)+' '+(state==='held'?'on hold':state)).join(', ')+'.','quiet')
    for(const n of JSON.parse(r.answer||'[]'))note(body,n)
   }
   button(d,'Open '+i.cve,()=>visit('/vulnerability?cve='+encodeURIComponent(i.cve)+(i.target?'&finding='+encodeURIComponent(i.finding):'')),{kind:'link',trailing:'arrow'})
@@ -469,6 +476,7 @@ function settings(data){
  const criteria=panel(root,'Triage criteria',{scope:'Version '+s.criteria.version}),rules=el(criteria,'dl',null,'facts')
  el(criteria,'p','SSVC decides the priority. These criteria order findings that share a decision, and the AI triage agent receives the same text.','quiet')
  for(const [level,text] of s.criteria.rules){el(rules,'dt',level);el(rules,'dd',text)}
+ policyCard(data)
  const pair=el(root,'div',null,'pair')
  const services=panel(pair,'External services'),list=el(services,'dl',null,'facts')
  const line=(k,v,help)=>{el(list,'dt',k);const dd=el(list,'dd');el(dd,'strong',v);if(help)el(dd,'small',help)}
@@ -482,7 +490,8 @@ function settings(data){
  }
  const privacy=panel(pair,'Local workspace')
  el(privacy,'p','No sign-in. The console listens on this computer only, and browser data expires after 30 days of inactivity.')
- el(privacy,'p','Monitoring agents, when enabled, receive public records and the exposure category only, never an SBOM or an asset name.')
+ el(privacy,'p','Monitoring agents, when enabled, receive public records, the exposure category and recorded facts as fixed words, such as "feature is on". Never an SBOM, a VEX document, a name, an address or a route.')
+ el(privacy,'p','A VEX document is approved by its hash after you check where it came from. A new version needs a new approval. Links in it are never opened.')
  el(privacy,'p','Keys are never entered or shown in the browser. Only whether one is set is displayed.')
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
 }

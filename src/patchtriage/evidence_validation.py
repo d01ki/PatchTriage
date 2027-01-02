@@ -130,13 +130,12 @@ def accept(raw, role, sources, dropped=None):
             continue
         note.missing = note.missing or CHECKS.get(note.field,"")
         kept.append(note)
-    answers = {}
-    for note in kept:
-        if note.field in VALUES:
-            answers.setdefault(note.field,set()).add(note.value)
-    split = {f for f,found in answers.items() if len(found)>1}
-    dropped.update({"contradicts another note":sum(n.field in split for n in kept)} if split else {})
-    kept = [n for n in kept if n.field not in split]
     if not kept:
         raise ValueError("no note is supported by its evidence")
     return kept[:10]
+
+
+def contradiction(note, notes):
+    """A warning when the same answer also gives another value. Such a note cannot be adopted."""
+    other = sorted({n.value for n in notes if n.field == note.field and n.value != note.value}) if note.field in VALUES else []
+    return f"The same answer also says {' and '.join(other)}" if other else ""

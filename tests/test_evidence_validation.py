@@ -63,7 +63,6 @@ def view(row):
     ([dict(field="applicability", value="not_affected")], None),
     ([dict(field="reachability", value="unreachable")], None),
     ([dict(field="decision", value="Defer")], None),
-    ([dict(field="system_exposure", value="small"), dict(field="system_exposure", value="open")], None),
     ([], TimeoutError())])
 def test_a12_a_bad_answer_changes_nothing(space, notes, error):
     asset = space.asset("secret-host", finding(), record=secret_details())
@@ -81,6 +80,16 @@ def test_a12_an_injected_instruction_stays_text(space):
               dict(field="question", value="Is the upload parser in use?", quote=""))
     assert ask(space, asset)["status"] == "ok"
     assert view(space.row(asset)) == before
+
+
+def test_an_answer_that_contradicts_itself_cannot_be_adopted(space):
+    asset = space.asset("desk", finding())
+    space.use(dict(field="system_exposure", value="small"), dict(field="system_exposure", value="open"))
+    notes = ask(space, asset)["notes"]
+    row = space.row(asset)
+    assert [n["conflict"] for n in notes] == ["The same answer also says open", "The same answer also says small"]
+    with pytest.raises(ValueError):
+        research.adopt(space.path, CVE, continuous.monitor.read(space.feed, CVE), (row["id"], row["at"], row["exposure"]), notes[0]["run"], 0)
 
 
 def test_only_fixed_words_about_the_asset_are_sent(space):

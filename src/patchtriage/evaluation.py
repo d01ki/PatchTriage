@@ -148,7 +148,7 @@ def attach(path, targets, raw, rows, now=None):
                 active = None
         _fill(row, result, active, past, revision, first.get(row["id"], row["at"]), at)
         package = unit["component"]
-        row.update(product=unit["product"], ecosystem=normalize_ecosystem(package["ecosystem"]), component_purl=package["purl"] if not package["purl"] or parse_purl(package["purl"])[3]
+        row.update(sources=facts["evidence"], product=unit["product"], ecosystem=normalize_ecosystem(package["ecosystem"]), component_purl=package["purl"] if not package["purl"] or parse_purl(package["purl"])[3]
                    or not package["version"] else package["purl"].partition("?")[0] + "@" + package["version"])
         known = bool(facts["routes"] or facts["components"] or inputs["statements"] or past
                      or settings["classes"].get(result["policy"]["class"]) or unit["product"]["source"] == "asset details")
@@ -198,15 +198,19 @@ def rows(path, targets, detail=False, now=None, **chosen):
     return attach(path, targets, raw, review.project(path, raw, detail), now)
 
 
+CAUSES = {"subject": "product, build or SBOM", "facts": "asset details", "statements": "VEX documents", "decision": "analyst decision",
+          "review": "review", "finding": "public evidence or asset context", "withdrawn": "KEV", "profile": "organization settings"}
+
+
 def changes(path, ident, limit=50):
     """What changed in the evaluation of one finding, newest first."""
     setup(path)
     with db(path) as c:
-        found = c.execute("SELECT at,snapshot FROM contexts WHERE id=? ORDER BY seq DESC LIMIT ?", (ident, limit)).fetchall()
-    result = []
-    for r in found:
-        s = json.loads(r["snapshot"])
-        result.append(dict(at=r["at"], applicability=s["result"]["applicability"]["label"], decision=s["result"]["decision"],
+        found = c.execute("SELECT at,snapshot FROM contexts WHERE id=? ORDER BY seq DESC LIMIT ?", (ident, limit + 1)).fetchall()
+    result, snapshots = [], [json.loads(r["snapshot"]) for r in found]
+    for r, s, old in zip(found[:limit], snapshots, [*snapshots[1:], None]):
+        causes = [text for k, text in CAUSES.items() if old and old["inputs"][k] != s["inputs"][k]]
+        result.append(dict(causes=causes or ["passage of time" if old else "first record"],at=r["at"], applicability=s["result"]["applicability"]["label"], decision=s["result"]["decision"],
                            reachability=s["result"]["reachability"]["overall"], focus=s["result"]["policy"]["focus_label"],
                            deployment=s["deployment"], profile=s["profile"], rules=s["rules"],
                            excluded=bool(s["inputs"]["decision"] and s["inputs"]["decision"]["status"] in applicability.OUT)))

@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const webapp = path.join(__dirname, '../src/patchtriage/webapp');
-const script = '(()=>{' + ['icons.js','ui.js','overview.js','pages.js','console.js']
+const script = '(()=>{' + ['icons.js','ui.js','overview.js','pages.js','evidence.js','console.js']
   .map(name => fs.readFileSync(path.join(webapp, name), 'utf8')).join('\n') + '})()';
 
 class Element {
@@ -156,11 +156,11 @@ test('a suggestion is offered only for the asset it was made for', async () => {
 test('a suggestion keeps what the analyst wrote and is sent as its origin', async () => {
   const writes=[],app=await openDetail([aiNote('a','yes'),aiNote('a','no',{run:3,caution:'The quoted sentence contains "no".'})],'a',writes);
   assert.match(app.main.text,/meaning is not verified.*contains "no"/s);
-  const input=app.main.all(n=>n.tag==='input')[0];input.focus=()=>{};input.value='ticket 42';
+  const input=app.main.all(n=>n.tag==='input'&&/^Trace/.test(n.placeholder))[0];input.focus=()=>{};input.value='ticket 42';
   const origin=()=>app.main.all(n=>n.textContent==='Started from a suggestion').length;
   app.uses()[0].onclick();app.uses()[1].onclick();
   assert.equal(input.value,'ticket 42');assert.equal(origin(),1);
-  const submit=()=>app.main.all(n=>n.tag==='form')[0].onsubmit({preventDefault(){}});
+  const submit=()=>app.main.all(n=>n.tag==='form'&&n.all(c=>/^Trace/.test(c.placeholder)).length)[0].onsubmit({preventDefault(){}});
   await submit();
   assert.deepEqual(writes[0].adopted,[{run:3,index:0}]);assert.equal(writes[0].auto,'no');assert.equal(writes[0].evidence,'ticket 42');
 });
@@ -168,8 +168,8 @@ test('a suggestion keeps what the analyst wrote and is sent as its origin', asyn
 test('a review that another page saved first is shown and the text is kept', async () => {
   const record={seq:4,saved:'2026-01-02T00:00:00Z',at:'2026-01-02T00:00:01Z',reach:'reachable',code_path:'called',auto:'no',evidence:'first analyst',decision:'Defer'};
   const replies=[{ok:false,conflict:record},{ok:true}],writes=[],app=await openDetail([],'a',writes,()=>replies.shift());
-  const input=app.main.all(n=>n.tag==='input')[0];input.value='second analyst';
-  const form=app.main.all(n=>n.tag==='form')[0];
+  const input=app.main.all(n=>n.tag==='input'&&/^Trace/.test(n.placeholder))[0];input.value='second analyst';
+  const form=app.main.all(n=>n.tag==='form'&&n.all(c=>/^Trace/.test(c.placeholder)).length)[0];
   await form.onsubmit({preventDefault(){}});
   assert.match(app.main.text,/Another review was saved first.*first analyst.*now Defer/s);assert.equal(input.value,'second analyst');
   await form.onsubmit({preventDefault(){}});

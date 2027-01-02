@@ -324,6 +324,7 @@ def state(workspace,url):
         watch.setup(local)
         return dict(agents=live(local) if os.getenv("PATCHTRIAGE_AGENTS")=="1" else None)
     if "asset" in params:
+        watch.setup(private(workspace))
         return assessment.asset(workspace,private(workspace),params["asset"][0])
     page = params.get("page",["0"])[0]
     page = int(page) if page.isascii() and page.isdigit() and len(page)<6 else 0
@@ -349,7 +350,9 @@ def state(workspace,url):
                       queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
         for row,known in zip(view["items"],research.product_notes_for(local,[r["feeds"] for r in view["items"]])):
             row["knowledge"] = known
-    return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
+    records, subjects = deployment.latest(local), deployment.subjects(local)
+    return dict(**view,assets=[dict(id=t["id"],name=t["name"],revision=records.get(t["id"],(0,))[0],
+                     product=deployment.product((records.get(t["id"]) or (0,"",None))[2],subjects.get(t["id"])),exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
                 decisions=rows,excluded=evaluation.excluded(local,assets),documents=documents,profile=settings,agents=agents,activity=_activity(local,rows),
                 rechecks=recheck.status(local,assets,lambda t: targets.summary_path(t["id"],workspace).exists())
@@ -361,6 +364,7 @@ def state(workspace,url):
                     automatic=research.automatic(local),
                     provider=os.getenv("PATCHTRIAGE_AI_PROVIDER",""),
                     daily=str(research.budget()),
+                    classes=policy.CLASSES,
                     criteria=dict(version=policy.VERSION,
                         rules=[(policy.FOCUS[level],text) for level,text in policy.CRITERIA])))
 

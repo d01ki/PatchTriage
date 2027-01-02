@@ -17,10 +17,13 @@ const navigate=name=>visit(routes[name])
 function openAsset(id){navigate('Assets');selectTarget(id)}
 
 const reachOrder=['reachable','possible','unknown','unreachable']
-const byPriority=(a,b)=>priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||
+// The server sends the order. The rules below match it for a single asset or CVE.
+const byPriority=(a,b)=>a.rank!=null&&b.rank!=null?a.rank-b.rank:priorities.indexOf(a.decision)-priorities.indexOf(b.decision)||
  focusOrder.indexOf(a.policy?.focus)-focusOrder.indexOf(b.policy?.focus)||b.kev-a.kev||b.poc-a.poc||
  reachOrder.indexOf(a.reach)-reachOrder.indexOf(b.reach)||(a.cve<b.cve?1:a.cve>b.cve?-1:0)
-const findings=data=>data.decisions.filter(r=>r.latest).sort(byPriority)
+const findings=data=>data.decisions.filter(r=>r.latest&&!r.excluded).sort(byPriority)
+// Excluded, but something happened that a person should look at.
+const rechecks=data=>data.decisions.filter(r=>r.latest&&r.excluded&&r.review).sort(byPriority)
 
 for(const name of Object.keys(routes)){
  const b=el($('nav'),'button');b.type='button';b.dataset.name=name
@@ -38,6 +41,7 @@ function assetHeader(){
  const head=el($('#assets-header'),'div',null,'page-header')
  el(head,'h1','Assets')
  const tools=el(head,'div',null,'tools')
+ button(tools,'Evidence and VEX',()=>openEvidence()).id='evidence-open'
  for(const id of ['demo','fleet-open','new-target','runall'])tools.append($('#'+id))
  $('#demo').textContent='Run the offline demo';$('#fleet-open').textContent='Import organization'
  $('#new-target').textContent='Add target';$('#runall').textContent='Run triage'
@@ -76,15 +80,15 @@ function sidebar(data){
  health.className=!good?'offline':good===active.length?'online':'partial'
  health.textContent=good?'Collectors online':'Collectors offline'
  health.title=good+' of '+active.length+' collectors up to date'
- const urgent=data.decisions.filter(r=>r.latest&&r.decision==='Immediate').length,badge=$('#urgent')
+ const urgent=data.decisions.filter(r=>r.latest&&!r.excluded&&r.decision==='Immediate').length,badge=$('#urgent')
  badge.hidden=!urgent;badge.textContent=fmt(urgent);badge.title=plural(urgent,'Immediate decision')
 }
 function showRoute(){
  if(location.hash==='#workspace')window.history.replaceState(null,'','/assets')
  else if(location.hash==='#home')window.history.replaceState(null,'','/')
  const detail=location.pathname==='/vulnerability'
- current=detail?'Vulnerability':Object.keys(routes).find(name=>routes[name]===location.pathname)||'Overview'
- const assets=current==='Assets',section=!detail?current:/finding=/.test(location.search)?'Triage':'Intelligence'
+ current=detail?'Vulnerability':location.pathname==='/evidence'?'Evidence':Object.keys(routes).find(name=>routes[name]===location.pathname)||'Overview'
+ const assets=current==='Assets',section=current==='Evidence'?'Assets':!detail?current:/finding=/.test(location.search)?'Triage':'Intelligence'
  $('#home').hidden=true
  $('#workspace').hidden=!assets
  $('#monitor').hidden=assets
@@ -139,6 +143,13 @@ async function refresh(){
    const [detail,state]=await Promise.all([load('/api/vulnerability?cve='+encodeURIComponent(cve)+(historySize?'&history='+historySize:'')),load('/api/monitor?')])
    if(generation!==id)return
    statusBox.replaceChildren();sidebar(state);root.replaceChildren();rendered=view;root.className='view-vulnerability';vulnerability(detail)
+   return
+  }
+  if(view==='Evidence'){
+   const asset=new URLSearchParams(location.search).get('asset')
+   const [state,detail]=await Promise.all([load('/api/monitor?'),asset?load('/api/monitor?asset='+encodeURIComponent(asset)):null])
+   if(generation!==id)return
+   statusBox.replaceChildren();sidebar(state);root.replaceChildren();rendered=view;root.className='view-evidence';evidencePage(state,detail)
    return
   }
   const query=view==='Intelligence'?new URLSearchParams(filters):view==='Overview'?'series=1':''

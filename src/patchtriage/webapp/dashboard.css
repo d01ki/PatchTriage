@@ -314,6 +314,26 @@ nav .live{margin-left:auto;flex:none}
 .log summary .quiet{margin-left:auto}
 .log>:last-child{margin-bottom:14px}
 
+.bullets{display:grid;gap:4px;margin:8px 0 0;padding-left:20px;list-style:disc}
+#monitor .panel h3{margin-top:14px}
+#monitor .panel>.row{margin-top:12px}
+#monitor td>small{display:block}
+.reopen{align-items:flex-end;margin-top:12px}
+.reopen .field{flex:1 1 220px}
+.judge{margin-top:8px}
+.judge input{flex:1 1 160px}
+.judge .btn{margin-top:0}
+.check{display:flex;align-items:center;gap:8px;min-height:32px}
+#monitor .fields .note,#monitor .fields .log,.fields>strong{grid-column:1/-1}
+.view-evidence .fields{grid-template-columns:repeat(4,minmax(0,1fr))}
+.view-evidence .fields>.field:nth-child(3),.view-evidence .fields>.field:nth-child(n+4){grid-column:auto}
+.view-evidence .note .btn{margin-right:8px}
+.save-bar{position:sticky;bottom:0;padding:12px 0;background:var(--canvas)}
+.policy input{width:110px}
+#monitor .panel>:is(p,.row)+.table-wrap,#monitor .panel>p+.btn,#monitor .panel .log{margin-top:12px}
+:is(.matches,.excluded) td>span+span{margin-left:8px}
+#monitor .badge+.badge{margin-left:6px}
+
 /* ---- Assets: shared workspace controls inside the same system ---- */
 body .workspace *{letter-spacing:normal}
 .workspace .page-header{margin-bottom:14px}
@@ -489,6 +509,8 @@ body dialog :is(.fieldlabel,.fieldq,.fieldhelp,.hint,p){font-family:var(--family
  .ring-body{justify-content:center;gap:32px}
  .outcomes{grid-template-columns:repeat(3,minmax(0,1fr))}
  .workspace .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .page-header,.page-header .tools{flex-wrap:wrap}
+ .view-evidence .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:680px){
  #workspace #outcomesummary .outcomerows{grid-template-columns:repeat(2,minmax(0,1fr))}

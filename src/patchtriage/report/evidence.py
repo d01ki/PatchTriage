@@ -31,7 +31,7 @@ def _finding(row, changes):
                      f"<td>{_e(', '.join(x['evidence']) or 'None')}</td></tr>" for x in r["routes"])
     points = "".join(f"<tr><td>{_e(p['key'].replace('_', ' ').capitalize())}</td><td>{_e(p['label'])}</td><td>{_e(p['source'])}"
                      f"{' (default, not confirmed)' if p['confirm'] else ''}</td></tr>" for p in row["points"])
-    past = [f"{c['at'][:16]}: {c['applicability']}, reachability {c['reachability']}, {c['decision']}, {c['focus']}" for c in changes]
+    past = [f"{c['at'][:16]}: {c['applicability']}, reachability {c['reachability']}, {c['decision']}, {c['focus']} ({', '.join(c['causes'])})" for c in changes]
     product = row["product"]
     build = " ".join(v for v in (product["purl"] or product["name"], product["version"], product["digest"]) if v) or "not recorded"
     return f"""<section><h2>{_e(row['cve'])} · {_e(row['decision'])} <small>{_e(row['policy']['focus_label'])}

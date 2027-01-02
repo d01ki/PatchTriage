@@ -258,7 +258,7 @@ def _purl(text, have):
     other = parse_purl(have["purl"])
     if not have["purl"] or (normalize_ecosystem(kind), space.lower(), name.lower()) != (
             normalize_ecosystem(other[0]), other[1].lower(), other[2].lower()):
-        return "other", "names another product"
+        return "other", "it names another product"
     installed, wanted = have["version"] or other[3], _qualifiers(text)
     if not installed:
         return "insufficient", "the installed version is not known"
@@ -267,11 +267,11 @@ def _purl(text, have):
         if inside is None:
             return "insufficient", f"the version range {wanted['vers']} cannot be compared"
         if not inside:
-            return "mismatch", f"covers {wanted['vers']}, installed is {installed}"
+            return "mismatch", f"it covers {wanted['vers']}, installed is {installed}"
     elif not version:
         return "insufficient", "the statement names no version"
     elif version != installed:
-        return "mismatch", f"covers version {version}, installed is {installed}"
+        return "mismatch", f"it covers version {version}, installed is {installed}"
     own = _qualifiers(have["purl"])
     for key, value in sorted(wanted.items()):
         if key in ORIGIN_ONLY:
@@ -279,18 +279,18 @@ def _purl(text, have):
         if key not in own:
             return "insufficient", f"the statement is for {key}={value}, which is not recorded for the installed item"
         if own[key] != value:
-            return "mismatch", f"covers {key}={value}, installed is {own[key]}"
+            return "mismatch", f"it covers {key}={value}, installed is {own[key]}"
     return "exact", ""
 
 
 def _same(item, have):
     """(level, reason) of one product or subcomponent of a statement."""
     levels = [_purl(p, have) for p in item["purls"]]
-    best = max(levels, key=lambda r: ORDER.index(r[0]), default=("other", "names another product"))
+    best = max(levels, key=lambda r: ORDER.index(r[0]), default=("other", "it names another product"))
     sha = item["hashes"].get("sha-256")
     mine = have.get("digest", "").removeprefix("sha256:")
     if sha and mine:
-        return ("exact", "") if sha == mine else ("mismatch", "is for another build") if best[0] != "other" else best
+        return ("exact", "") if sha == mine else ("mismatch", "it is for another build") if best[0] != "other" else best
     if item["hashes"] and best[0] == "exact":
         return "insufficient", "the statement names a build hash, and the SHA-256 of the installed build is not recorded"
     if best[0] == "other" and not item["purls"]:
@@ -308,12 +308,12 @@ def match(statement, subject):
     names = {subject["cve"], *subject["aliases"]}
     if statement["name"] not in names:
         if subject["cve"] not in statement["aliases"]:
-            return "other", "is about another vulnerability", ""
+            return "other", "it is about another vulnerability", ""
         unsure = f"{statement['name']} is not a confirmed alias of {subject['cve']}"
     else:
         unsure = ""
     component, product = subject["component"], subject["product"]
-    best = ("other", "is about another product", "")
+    best = ("other", "it is about another product", "")
     for item in statement["products"]:
         itself = ("other", "") if item["parts"] else _same(item, component)
         if itself[0] not in ("other", "insufficient") or itself[0] == "insufficient" and item["purls"]:
@@ -327,7 +327,7 @@ def match(statement, subject):
                 parts = [_same(p, component) for p in item["parts"]]
                 part = max(parts, key=lambda r: ORDER.index(r[0]))
                 if part[0] == "other":
-                    level, why = "other", "is about another component of this product"
+                    level, why = "other", "it is about another component of this product"
                 elif ORDER.index(part[0]) < ORDER.index(level):
                     level, why = part[0], "component: " + part[1]
                 scope = "product and component"
@@ -429,7 +429,7 @@ def related(docs, subject):
         for s in doc["statements"]:
             level, why, scope = match(s, subject)
             # Another product with the same library is worth a line. Another CVE is not.
-            if level == "other" and why == "is about another vulnerability":
+            if level == "other" and why == "it is about another vulnerability":
                 continue
             rows.append(dict(key=digest([doc["hash"], s["index"]])[:24], document=doc["hash"], doc_id=doc["id"],
                              doc_version=doc["version"], author=doc["author"], state=doc["state"], statement=s["index"],

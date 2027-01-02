@@ -14,7 +14,7 @@ from decimal import Decimal
 from . import policy
 from .pricing import estimate
 from . import monitor
-from .evidence_validation import CHECKS, FIELDS, VALUES, Note, _plain, accept, caution, cited  # noqa: F401 (shared names)
+from .evidence_validation import CHECKS, FIELDS, VALUES, Note, _plain, accept, caution, cited, contradiction  # noqa: F401 (shared names)
 from .monitor import UTC, CVE, db, dump, digest
 
 PROMPT = "7"  # shown with each request; a pinned test notices a change without a new value
@@ -603,11 +603,12 @@ def _request(path, key, records, context, provider, notes):
             model=model,system_prompt=instructions(role),payload=dump(payload),
             tool=dict(name="record_notes",description="Return provisional evidence",
                       input_schema=schema(role,sources)))
-        for n in accept(raw,role,sources,dropped):
+        kept = accept(raw,role,sources,dropped)
+        for n in kept:
             known = metrics.get(n.field)
             clash = known and known["value"]!=n.value
             answer.append(dict(n.model_dump(),conflict="Published metrics suggest "+known["value"]+". "
-                               +known["reason"] if clash else "",caution=caution(n,sources)))
+                               +known["reason"] if clash else "" if known else contradiction(n,kept),caution=caution(n,sources)))
         status = "ok"
     except Exception as exc:
         answer = []
