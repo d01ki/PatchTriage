@@ -337,7 +337,7 @@ def relevant(record_, package, cve):
     parts = [p for p in record_["components"] if concerns(p["component"], p["cves"], package, cve)]
     ids = {i for r in routes for i in r["evidence"] + [e for c in r["controls"] for e in c["evidence"]]}
     ids |= {i for p in parts for i in p["evidence"]}
-    return dict(environment=record_["environment"], routes=routes, components=parts,
+    return dict(cve=cve, environment=record_["environment"], routes=routes, components=parts,
                 complete=record_["routes_complete"], evidence=[e for e in record_["evidence"] if e["id"] in ids])
 
 

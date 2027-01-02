@@ -37,6 +37,12 @@ def _facts(facts, package, product, at):
 
     for part in facts["components"]:
         name = part["component"]
+        # Affected code differs between CVEs. Only the absence of the whole component covers them all.
+        named = facts["cve"] in part["cves"]
+        said = part["code_present"] == "no" or part["feature_enabled"] == "no" or part["code_path"] == "not_called" or part["patched"] == "yes"
+        if part["present"] != "no" and said and not named:
+            gaps.append(f"The settings of {name} do not name {facts['cve']}, so they say nothing about its affected code")
+            continue
         if part["present"] == "no":
             add(part, "not_affected", "component_not_present", f"{name} is recorded as not present")
         elif part["code_present"] == "no":
@@ -52,16 +58,18 @@ def _facts(facts, package, product, at):
         if part["patched"] == "yes":
             add(part, "fixed", "", f"{name} is recorded as patched in this build")
         if good & set(part["evidence"]):
-            if part["code_path"] == "called":
+            if part["code_path"] == "called" and named:
                 against.append(("vulnerable_code_not_in_execute_path", "vulnerable_code_not_present", "component_not_present"))
-            elif part["code_present"] == "yes":
+            elif part["code_present"] == "yes" and named:
                 against.append(("vulnerable_code_not_present", "component_not_present"))
             elif part["present"] == "yes":
                 against.append(("component_not_present",))
-    fix = package.get("fixed_version", "")
-    if fix and package["version"] and not package.get("version_source") and \
-            versions_comparable(fix, package["version"], package["ecosystem"]) and \
-            compare_versions(package["version"], fix, package["ecosystem"]) >= 0:
+    # A scanner can list one fix per release branch. Only a version at or above all of them counts.
+    fixes = [f.strip() for entry in (package.get("fixed_version", ""), *package.get("fixes", [])) for f in entry.split(",") if f.strip()]
+    if fixes and package["version"] and not package.get("version_source") and all(
+            versions_comparable(f, package["version"], package["ecosystem"]) and
+            compare_versions(package["version"], f, package["ecosystem"]) >= 0 for f in fixes):
+        fix = ", ".join(dict.fromkeys(fixes))
         found.append(dict(key=digest(["version", package["version"], fix])[:24], status="fixed", justification="",
                           source="version", text=f"Installed version {package['version']} is not older than the fix {fix}",
                           evidence=[], issuer="Scan result"))

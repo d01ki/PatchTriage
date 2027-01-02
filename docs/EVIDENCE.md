@@ -66,6 +66,9 @@ Each save is a new revision, and only findings of that asset are assessed again.
 - **Evidence.** Source, scope, times, build and your decision. Other entries refer
   to it by ID. Evidence that is rejected, expired or from another build proves nothing.
 
+Affected code differs between CVEs. An entry about a function, a feature, affected
+code or a patch counts only for the CVEs it names.
+
 [`storefront.details.json`](examples/evidence/storefront.details.json) is a complete
 example. The page also offers one to download. Errors name the field that is wrong,
 and nothing is saved until all are fixed.
@@ -92,9 +95,9 @@ PatchTriage never opens a link in a document.
 same build are shown as **Conflicting evidence**, and the finding keeps its priority.
 
 Without VEX you can use recorded facts in the same way: a component, code or feature
-that is not in this build, or a version that is not older than the published fix.
-Each needs accepted build, configuration or vendor evidence for exactly this build.
-A published fix alone excludes nothing.
+that is not in this build. Each needs accepted build, configuration or vendor
+evidence for exactly this build. A version that is not older than every fix your
+scanner lists is offered as **Fixed**. A published fix alone excludes nothing.
 
 ## When an exclusion ends
 

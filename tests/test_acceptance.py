@@ -37,7 +37,7 @@ def ask(space, **body):
 
 
 def route(**more):
-    return dict(dict(id="r1", origin="external", entry="/upload", function="parse", allowed="yes", code_path="called",
+    return dict(dict(id="r1", origin="external", entry="/upload", function="parse", cves=[CVE], allowed="yes", code_path="called",
                      input_control="yes", evidence=["n1"]), **more)
 
 
@@ -178,7 +178,7 @@ def test_a06_only_the_affected_exclusion_is_reopened(space, change, reason):
 
 def test_a06_a_changed_setting_reopens_only_what_depends_on_it(space):
     def record(enabled, unrelated="a note"):
-        return details(components=[dict(component=LIB, feature="Upload", feature_enabled=enabled, evidence=["e1"]),
+        return details(components=[dict(component=LIB, cves=[CVE], feature="Upload", feature_enabled=enabled, evidence=["e1"]),
                                    dict(component="something-else", feature=unrelated)], evidence=[evidence()])
     asset = space.asset("desk", finding(), finding("second", cve="CVE-2026-1001"), record=record("no"))
     space.exclude(asset)
@@ -266,7 +266,7 @@ def test_a10_an_outage_of_payments_is_never_on_watch(space):
 
 @pytest.mark.parametrize("complete", ["no", "yes"])
 def test_a11_no_call_in_a_period_is_not_proof(space, complete):
-    record = details(components=[dict(component=LIB, code_path="not_called", evidence=["t1"], observation=dict(
+    record = details(components=[dict(component=LIB, cves=[CVE], code_path="not_called", evidence=["t1"], observation=dict(
         start="2026-12-01", end="2026-12-08", complete=complete))], routes=[route(code_path="unknown")],
         evidence=[evidence("t1", "runtime"), NETWORK])
     asset = space.asset("desk", finding(), record=record)
@@ -274,6 +274,34 @@ def test_a11_no_call_in_a_period_is_not_proof(space, complete):
     assert row["applicability"]["status"] == "unknown" and row["applicability"]["candidates"] == []
     assert row["reachability"]["routes"][0]["code_path"] == "unknown" and row["reachability"]["overall"] == "possible"
     assert not ask(space, action="exclude", **space.body(asset))["ok"]
+
+
+def test_a_record_about_code_counts_only_for_the_cves_it_names(space):
+    part = dict(component=LIB, code_present="no", evidence=["e1"])
+    asset = space.asset("desk", finding(), finding(cve="CVE-2026-1001"), record=details(
+        components=[dict(part, cves=["CVE-2026-1001"])], routes=[route(cves=[])], evidence=[evidence(), NETWORK]))
+    other = space.row(asset)
+    assert not other["applicability"]["candidates"] and other["reachability"]["overall"] == "possible"
+    assert space.row(asset, "CVE-2026-1001")["applicability"]["candidates"]
+    space.details(asset, details(components=[part], evidence=[evidence()]))
+    assert not any(r["applicability"]["candidates"] for r in space.rows())
+    assert "do not name" in " ".join(space.row(asset)["applicability"]["gaps"])
+    space.details(asset, details(components=[dict(component=LIB, present="no", evidence=["e1"])], evidence=[evidence()]))
+    assert all(r["applicability"]["candidates"] for r in space.rows())
+
+
+def test_a_fix_of_another_release_branch_is_not_offered(space):
+    for fixes, offered in ((["1.2.5", "2.0.3"], False), (["1.2.5, 2.0.3"], False), (["1.2.5"], True)):
+        item = finding(version="2.0.0")
+        item.package.fixed_version, item.package.fixed_version_candidates = fixes[0], fixes
+        asset = space.asset("desk " + fixes[-1] + str(offered), item)
+        assert [c["status"] for c in space.row(asset)["applicability"]["candidates"]] == ["fixed"] * offered
+
+
+def test_an_odd_sbom_header_does_not_stop_monitoring(space, monkeypatch):
+    monkeypatch.setattr(deployment, "record", lambda *_: [].get)
+    space.asset("desk", finding())
+    assert len(space.rows()) == 1
 
 
 def test_a13_settings_change_the_order_inside_a_decision_only(space):
@@ -381,7 +409,7 @@ def test_a15_nothing_crosses_workspaces_or_assets(tmp_path, monkeypatch):
 
 def test_a16_export_and_import_mean_the_same(space, tmp_path, monkeypatch):
     desk = space.asset("desk", finding(), finding("second", cve="CVE-2026-1001"), record=details(
-        components=[dict(component="second", patched="yes", evidence=["e1"])], evidence=[evidence()]))
+        components=[dict(component="second", cves=["CVE-2026-1001"], patched="yes", evidence=["e1"])], evidence=[evidence()]))
     open_ = space.asset("shop", finding(), record=details(SHOP, "a"))
     bare = space.asset("unknown product", finding())
     space.approve(document())

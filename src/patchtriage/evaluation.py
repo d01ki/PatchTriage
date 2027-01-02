@@ -50,11 +50,14 @@ def save_profile(path, classes, by, seen):
         errors.append("Enter who changes the settings")
     if errors:
         raise deployment.Invalid(errors)
+    setup(path)
+    with db(path) as c:
+        newest = c.execute("SELECT coalesce(max(version),0) FROM profiles").fetchone()[0]
     now = profile(path)
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
         last = c.execute("SELECT coalesce(max(version),0) FROM profiles").fetchone()[0]
-        if seen != now["version"] or last > now["version"] != seen:
+        if seen != now["version"] or last != newest:
             raise deployment.Stale("The settings were changed after this page was opened. Reload and try again.")
         if classes == now["classes"]:
             return now["version"]
@@ -96,7 +99,8 @@ def subject(row, target, subjects, records):
     """What exactly is assessed: one component version in one build of one asset."""
     package = row["inputs"]["package"]
     return dict(cve=row["cve"], aliases=sorted({row["inputs"]["vuln_id"], *row["inputs"]["aliases"]} - {row["cve"]}),
-                component={k: package.get(k) or "" for k in ("name", "version", "ecosystem", "purl", "fixed_version", "version_source")},
+                component=dict({k: package.get(k) or "" for k in ("name", "version", "ecosystem", "purl", "fixed_version",
+                                                                  "version_source")}, fixes=package.get("fixed_version_candidates") or []),
                 product=deployment.product((records.get(target["id"]) or (0, "", None))[2], subjects.get(target["id"])),
                 sbom=str(target.get("source_sha256") or ""))
 
@@ -332,20 +336,30 @@ def replay(path):
     setup(path)
     count, wrong = 0, []
     with db(path) as c:
-        for r in c.execute("SELECT seq,id,snapshot FROM history ORDER BY seq"):
-            s = json.loads(r["snapshot"])
-            if s["tree"] != watch.TREE:
-                continue
-            count += 1
-            result = assess(Finding.model_validate(s["inputs"])).model_dump(mode="json")
-            old = s["assessment"]
-            if (result["decision"], result["decision_path"]) != (old["decision"], old["decision_path"]):
-                wrong.append(f"decision {r['seq']}: {old['decision_path']} became {result['decision_path']}")
-        for r in c.execute("SELECT seq,at,snapshot FROM contexts ORDER BY seq"):
-            s = json.loads(r["snapshot"])
-            if (s["rules"], s["tree"], s["policy"]) != (RULES, watch.TREE, policy.VERSION):
-                continue
-            count += 1
-            if json.loads(dump(compute(s["inputs"], r["at"]))) != s["result"]:
-                wrong.append(f"evaluation {r['seq']} differs")
+        for kind, query, repeat in (("decision", "SELECT seq,snapshot FROM history ORDER BY seq", _repeat_decision),
+                                    ("evaluation", "SELECT seq,at,snapshot FROM contexts ORDER BY seq", _repeat_context)):
+            for r in c.execute(query):
+                try:
+                    difference = repeat(r, json.loads(r["snapshot"]))
+                except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                    difference = f"cannot be repeated ({type(exc).__name__}), its stored inputs are incomplete"
+                if difference is not None:
+                    count += 1
+                if difference:
+                    wrong.append(f"{kind} {r['seq']}: {difference}")
     return count, wrong
+
+
+def _repeat_decision(_row, s):
+    """A difference, "" for none, or None for a record of another table version."""
+    if s["tree"] != watch.TREE:
+        return None
+    result, old = assess(Finding.model_validate(s["inputs"])).model_dump(mode="json"), s["assessment"]
+    same = (result["decision"], result["decision_path"]) == (old["decision"], old["decision_path"])
+    return "" if same else f"{old['decision_path']} became {result['decision_path']}"
+
+
+def _repeat_context(row, s):
+    if (s["rules"], s["tree"], s["policy"]) != (RULES, watch.TREE, policy.VERSION):
+        return None
+    return "" if json.loads(dump(compute(s["inputs"], row["at"]))) == s["result"] else "result differs"

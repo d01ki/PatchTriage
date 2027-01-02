@@ -42,7 +42,7 @@ def secret_details():
     return details(
         product="pkg:oci/secret-product@9.9.9", environment="production",
         routes=[dict(id="secret-route", origin="external", zone="10.20.30.40", entry="secret-entry", service="secret-service",
-                     function="secret-function", allowed="yes", code_path="called", input_control="yes", evidence=["secret-evidence"],
+                     cves=[CVE], function="secret-function", allowed="yes", code_path="called", input_control="yes", evidence=["secret-evidence"],
                      controls=[dict(kind="waf", target="secret-target")])],
         components=[dict(component="parser", feature="secret-feature", feature_enabled="yes", evidence=["secret-evidence"])],
         evidence=[evidence("secret-evidence", "network", source="secret-source", scope="secret-scope", reason="secret-reason")])

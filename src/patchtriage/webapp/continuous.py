@@ -302,6 +302,9 @@ def register(workspace,target,findings):
         return
     try:
         deployment.record(private(workspace),target)
+    except Exception as exc:  # an odd SBOM header must not stop the monitoring of its findings
+        log.warning("Product identity not recorded: %s",type(exc).__name__)
+    try:
         watch.capture(private(workspace),feed(),target,findings)
     except Exception as exc:
         log.warning("Continuous capture failed: %s",type(exc).__name__)

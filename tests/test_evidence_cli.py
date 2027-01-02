@@ -35,6 +35,10 @@ def test_a_backup_restores_every_decision(tmp_path, monkeypatch):
         c.execute("UPDATE contexts SET snapshot=replace(snapshot,'\"overall\":\"unknown\"','\"overall\":\"reachable\"')")
     result = run("replay", "--folder", tmp_path / "copy")
     assert result.exit_code == 1 and "differs" in result.output
+    with monitor.db(restored.path) as c:
+        c.execute("UPDATE contexts SET snapshot=replace(snapshot,'\"facts\"','\"lost\"')")
+    result = run("replay", "--folder", tmp_path / "copy")
+    assert result.exit_code == 1 and "cannot be repeated" in result.output
 
 
 def test_vex_check_names_every_problem(tmp_path):

@@ -14,15 +14,18 @@ NAMES = {"external": "outside the organization", "internal": "the internal netwo
 PARTIAL = ("waf", "authentication")
 
 
-def _code(route, parts, evidence, good, exact):
+def _code(route, parts, evidence, good, exact, cve):
     """The code path that the evidence supports, and what is missing."""
     if route["code_path"] != "unknown":
-        claims = [(route["code_path"], route["evidence"], None)]
+        claims = [(route["code_path"], route["evidence"], None, route["cves"])]
     else:
-        claims = [(p["code_path"], p["evidence"], p["observation"]) for p in parts if p["code_path"] != "unknown"]
+        claims = [(p["code_path"], p["evidence"], p["observation"], p["cves"]) for p in parts if p["code_path"] != "unknown"]
     kinds = {e["id"]: e["kind"] for e in evidence}
     states, gaps = set(), []
-    for state, ids, seen in claims:
+    for state, ids, seen, cves in claims:
+        if cve not in cves:
+            gaps.append(f"Is the recorded function the one that {cve} affects? Add the CVE to the entry.")
+            continue
         if state == "called":
             if good & set(ids):
                 states.add("called")
@@ -62,7 +65,7 @@ def _route(route, facts, product, at):
     else:
         network = "unknown"
         gaps.append(f"Is this route open from {NAMES[route['origin']]}?")
-    code, missing = _code(route, facts["components"], facts["evidence"], good, exact)
+    code, missing = _code(route, facts["components"], facts["evidence"], good, exact, facts["cve"])
     control = route["input_control"] if route["input_control"] == "no" or cited else "unknown"
     if network != "unreachable":
         gaps += missing
