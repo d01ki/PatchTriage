@@ -45,7 +45,7 @@ def queued(path,local,rows):
     A finding returns when its version, records, exposure or AI settings change,
     or when its retry time has come.
     """
-    rows = [r for r in rows if r["latest"] and r["missing"]]
+    rows = [r for r in rows if r["latest"] and r["missing"] and r["editable"]]
     refs, ready, held = evidence_refs(path,local,rows), [], []
     with monitor.db(local) as c:
         _queue(c)
@@ -374,6 +374,18 @@ def adopted(local,assets,body):
             for n in chosen]
 
 
+def confirm(local,assets,body,valid):
+    try:
+        notes = adopted(local,assets,body)
+    except ValueError:
+        # A review saved in the meantime explains a changed finding better.
+        review.conflicting(local,body["id"],body["seen"])
+        raise
+    review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
+                   "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"),
+                   notes,seen=body["seen"])
+
+
 def update(workspace,body):
     if body.get("action")=="check":
         return check_connection(body.get("source"))
@@ -389,9 +401,12 @@ def update(workspace,body):
     assets = targets.load_targets(workspace)
     if body.get("action")=="review":
         valid = {(t["id"],t.get("input_revision",0)) for t in assets}
-        review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
-                       "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"),
-                       adopted(local,assets,body))
+        if type(body.get("seen")) is not int:
+            raise ValueError("reload the latest finding")
+        try:
+            confirm(local,assets,body,valid)
+        except review.Conflict as exc:
+            return {"ok":False,"conflict":exc.record}
         return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")

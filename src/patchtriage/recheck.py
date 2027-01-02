@@ -29,7 +29,9 @@ def setup(path):
     with db(path) as c:
         c.execute("CREATE TABLE IF NOT EXISTS rechecks(target TEXT PRIMARY KEY,revision INTEGER,"
                   "state TEXT,attempt TEXT,success TEXT,next TEXT,found INTEGER,unchecked INTEGER,"
-                  "failures INTEGER)")
+                  "failures INTEGER,checked INTEGER)")
+        if "checked" not in {r[1] for r in c.execute("PRAGMA table_info(rechecks)")}:
+            c.execute("ALTER TABLE rechecks ADD COLUMN checked INTEGER")
 
 
 def interrupted(path):
@@ -69,11 +71,13 @@ def due(path, target, summary, now, force=False):
 
 
 def _record(path, target, **values):
-    row = {**dict(success=None, found=0, unchecked=0, failures=0), **previous(path, target), **values,
+    row = {**dict(success=None, found=0, unchecked=0, failures=0, checked=None), **previous(path, target), **values,
            "target": target["id"], "revision": target.get("input_revision", 0)}
-    names = ("target", "revision", "state", "attempt", "success", "next", "found", "unchecked", "failures")
+    names = ("target", "revision", "state", "attempt", "success", "next", "found", "unchecked", "failures",
+             "checked")
     with db(path) as c:
-        c.execute("INSERT OR REPLACE INTO rechecks VALUES(?,?,?,?,?,?,?,?,?)", [row[n] for n in names])
+        c.execute(f"INSERT OR REPLACE INTO rechecks({','.join(names)}) "
+                  f"VALUES({','.join('?' * len(names))})", [row[n] for n in names])
 
 
 def _identity(cve, package, version_source):
@@ -106,10 +110,20 @@ def check(path, feed, target, asset, load, enrich, now=None):
     partial = bool(coverage.failed_components or coverage.vulnerability_details_failed
                    or coverage.unreachable_versions)
     _record(path, target, state="partial" if partial else "ok", found=len(fresh),
-            unchecked=coverage.unqueryable_components,
+            unchecked=coverage.unqueryable_components, checked=coverage.queried_components,
             **({} if partial else dict(success=now.isoformat(), failures=0,
                                        next=(now + INTERVAL).isoformat())))
     return len(fresh)
+
+
+def coverage(row):
+    """How much of the SBOM the last check covered, apart from whether it worked."""
+    checked, unchecked = row.get("checked"), row.get("unchecked")
+    if checked is None or row.get("state") not in ("ok", "partial"):
+        return ""
+    if not checked:
+        return "none" if unchecked else "empty"
+    return "partial" if unchecked or row["state"] == "partial" else "full"
 
 
 def status(path, targets, triaged):
@@ -124,6 +138,6 @@ def status(path, targets, triaged):
             "no_sbom" if not target.get("source_file") else
             "scan_file" if not supported(target) else
             "waiting" if triaged(target) else "not_triaged")
-        rows.append(dict(id=target["id"], name=target["name"], state=state,
-                         **{k: last.get(k) for k in ("success", "next", "found", "unchecked")}))
+        rows.append(dict(id=target["id"], name=target["name"], state=state, coverage=coverage(last),
+                         **{k: last.get(k) for k in ("success", "next", "found", "unchecked", "checked")}))
     return rows

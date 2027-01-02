@@ -54,7 +54,7 @@ class Workspace:
 
     def publish(self, **records):
         for source, value in records.items():
-            assert monitor.sync(self.feed, source, lambda *_: {KEY: value} if value else {"CVE-2026-9": {"x": 1}} if source == "kev" else {KEY: None})
+            assert monitor.sync(self.feed, source, lambda *_: {KEY: value} if value else {"CVE-2026-9999": dict(title="other", added="2026-01-01")} if source == "kev" else {KEY: None})
 
     def capture(self, asset, exposure):
         watch.capture(self.local, self.feed, asset, [Finding(

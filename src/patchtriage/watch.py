@@ -2,11 +2,17 @@
 import json
 from datetime import datetime
 
+from . import policy
 from .models import Finding
 from .monitor import db, digest, dump, UTC, CVE
 from .ssvc import assess
 
 TREE = "ssvc:DT_DP:1.0.0"
+DECISIONS = ("Defer","Scheduled","Out-of-Cycle","Immediate")
+# Published values that a later correction, rejection or removal can change.
+PUBLISHED = ("nvd_cvss_vector","cwe_ids","exploit_references",
+             "ssvc_exploitation","ssvc_automatable","ssvc_technical_impact")
+NAMES = {"nvd_cvss_vector":"vector","cwe_ids":"cwe"}
 
 
 def setup(path):
@@ -69,10 +75,58 @@ def capture(path, feed, target, findings):
             key = cve_of(finding)
             if key:
                 c.execute("INSERT OR REPLACE INTO watched VALUES(?,?,?,?,?,1)", entry(target,finding,key))
-        refresh(c,feed,"target=?", (target["id"],))
+        refresh(c,feed,"target=?", (target["id"],),fresh=True)
 
 
-def refresh(c, feed, condition, args):
+def _urgency(finding):
+    result = assess(finding).model_dump(mode="json")
+    return DECISIONS.index(result["decision_label"]),policy.RANK[policy.evaluate(finding,result)["focus"]]
+
+
+def hold(finding, before):
+    """Keep earlier published values when their change alone would lower the result.
+
+    Upstream corrections can be wrong, and nobody here has confirmed them. A
+    value published for the first time replaces a conservative default as usual.
+    """
+    changed = {}
+    for field in PUBLISHED:
+        old, new = before.get(field), getattr(finding.enrichment,field)
+        if isinstance(old,list) and isinstance(new,list):
+            if set(old)-set(new):
+                changed[field] = sorted({*old,*new})
+        elif old and old!=new:
+            changed[field] = old
+    best, held, top = finding, [], changed and _urgency(finding)
+    # One at a time, so a correction that raises the result still applies.
+    for fields in [[f] for f in changed]+([list(changed)] if len(changed)>1 else []):
+        kept = finding.model_copy(deep=True)
+        for field in fields:
+            setattr(kept.enrichment,field,changed[field])
+        level = _urgency(kept)
+        if level>top:
+            best, held, top = kept, [NAMES.get(f,f) for f in fields], level
+    return best,held
+
+
+def metrics(finding, own, evidence, held):
+    """Which CVSS vector and CWE were used, where they came from and what NVD publishes now."""
+    record = evidence.get("nvd",("",{}))[1]
+    record = {} if record.get("status")=="Rejected" else record
+    rows = []
+    for field,name in (("nvd_cvss_vector","vector"),("cwe_ids","cwe")):
+        used, published = getattr(finding.enrichment,field), record.get({"vector":"vector","cwe":"cwes"}[name]) or ""
+        if isinstance(used,list):
+            used, published = ", ".join(sorted(used)),", ".join(sorted(published))
+        if used or published:
+            source = "earlier record" if name in held else "triage run" if getattr(own,field) else "NVD feed"
+            rows.append(dict(key=name,used=used,published=published,source=source,
+                             differs=used!=published and bool(evidence.get("nvd"))))
+    return rows
+
+
+def refresh(c, feed, condition, args, fresh=False):
+    """``fresh`` after a triage run, which has read the sources itself."""
     with db(feed) as source:
         for row in c.execute("SELECT * FROM watched WHERE enabled=1 AND "+condition, args):
             evidence = {name:(h,json.loads(body)) for name,h,body in source.execute(
@@ -82,7 +136,7 @@ def refresh(c, feed, condition, args):
             prev = c.execute("SELECT signature,snapshot FROM history WHERE id=? ORDER BY seq DESC LIMIT 1",
                              (row["id"],)).fetchone()
             before = json.loads(prev[1]) if prev else {}
-            e = f.enrichment
+            e, own = f.enrichment, f.enrichment.model_copy(deep=True)
             if "kev" in evidence:
                 e.in_cisa_kev = True
                 e.kev_date_added = evidence["kev"][1]["added"]
@@ -104,16 +158,20 @@ def refresh(c, feed, condition, args):
             if not withdrawn and "cve" in evidence and evidence["cve"][1]["ssvc"]:
                 from .enrich.clients import _apply_vulnrichment
                 _apply_vulnrichment(e,evidence["cve"][1]["ssvc"])
+            held = []
+            if before and not withdrawn and not fresh:
+                f, held = hold(f,before["inputs"]["enrichment"])
             result = assess(f).model_dump(mode="json")
             if withdrawn:
                 result["supplemental"]["kev"] = False
             inputs = f.model_dump(mode="json",exclude={"first_seen","triage"})
             refs = {k:v[0] for k,v in evidence.items()}
-            signature = digest([inputs,refs,TREE, bool(withdrawn)])
+            signature = digest([inputs,refs,TREE,bool(withdrawn)]+([held] if held else []))
             if prev and signature == prev[0]:
                 continue
             snapshot = dict(tree=TREE,inputs=inputs,evidence=refs,assessment=result,
-                            withdrawn=bool(withdrawn),previous=before.get("assessment",{}).get("decision_path"),
+                            withdrawn=bool(withdrawn),held=held,
+                            metrics=[] if withdrawn else metrics(f,own,evidence,held),previous=before.get("assessment",{}).get("decision_path"),
                             reason=sorted(k for k in refs.keys() | before.get("evidence",{}).keys()
                                           if refs.get(k)!=before.get("evidence",{}).get(k))
                                    or ["asset / analyst"])

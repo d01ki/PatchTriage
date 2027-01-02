@@ -589,6 +589,13 @@ sent; PatchTriage never switches providers implicitly when more than one is
 configured. The Docker image already includes the AI client libraries; set the
 variables in the same PowerShell window before `docker compose ...`.
 
+A provider receives the vulnerability ID, public scores, the SSVC categories, the
+ecosystem and plain version numbers. The package name is sent when OSV.dev matched
+the package itself (SBOM and repository scans) or a vendor advisory names it. Title and description are sent
+only when PatchTriage got them from OSV.dev. Results of other scanners can contain internal names, so
+their text and package names stay on your computer, and the explanation speaks of
+"the affected package".
+
 Anthropic:
 
 ```powershell
@@ -797,6 +804,8 @@ while it is open, starting a day after the last triage run.
 - Existing decisions, reviews and reports are never changed, and a CVE missing
   from the answer is not treated as fixed. The result page in Assets shows the
   last triage run, so run triage again to update it.
+- **Checked** shows how many packages the check covered. "0 new" says nothing about
+  packages without a usable version. They are not sent more than once a day.
 - OSV.dev receives the package names and versions. As in a triage run, packages
   listed without an exact version are also looked up by name in their registry
   (npm, PyPI and others). CVE sources receive only the new CVE IDs.
@@ -807,6 +816,22 @@ while it is open, starting a day after the last triage run.
 - If OSV.dev or a registry is unreachable or partly fails, the check is retried after one hour, then at
   growing intervals of up to a day. Settings shows the state of each asset and
   **Check now**.
+
+### When a public source changes
+
+Collected records update the findings of your assets. A value published for the
+first time, and any change that raises a priority, applies at once. A correction,
+a rejected CVE record or a removed exploit reference that alone would lower the
+decision or the focus does not: the earlier value stays in force, the finding is
+marked **Needs review**, and the vulnerability page names what changed. Run triage
+on the asset to use the new values. The page also shows which CVSS vector and CWE
+were used, where they came from, and what NVD publishes now.
+
+A CVE that CISA removes from KEV keeps its Active assessment and inputs. You can
+still record reachability.
+
+Two open pages cannot overwrite each other. The second one shows the review saved
+first and keeps your text. **All reviews** lists every earlier one.
 
 ### Monitor agents
 

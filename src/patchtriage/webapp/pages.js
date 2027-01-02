@@ -134,6 +134,7 @@ function vulnerability(data){
  intelligenceCard(main,data)
  if(data.settings.agents)agentCard(main,data,chosen,latest.length)
 }
+const heldNames={vector:'CVSS vector',cwe:'CWE',exploit_references:'public exploit references',ssvc_exploitation:'CISA exploitation status',ssvc_automatable:'CISA automatable status',ssvc_technical_impact:'CISA technical impact'}
 function why(parent,row){
  const box=panel(parent,'Why '+row.decision+'?',{scope:row.package+' '+row.version+' on '+row.target})
  const flow=el(box,'ol',null,'points')
@@ -156,7 +157,12 @@ function why(parent,row){
   el(dd,'small','Vulnerability class: '+row.policy.class_label+'. '+row.policy.evidence.join('. ')+'.')
   el(dd,'small','Orders findings with the same decision (criteria version '+row.policy.version+').')
  }
- if(row.withdrawn)el(box,'p','This CVE is no longer in the KEV catalog. The earlier Active assessment is held until an analyst confirms it.','notice')
+ for(const m of row.metrics||[]){
+  el(list,'dt',m.key==='cwe'?'CWE used':'CVSS used');const dd=el(list,'dd');el(dd,'strong',m.used||'None');el(dd,'span','From '+m.source)
+  if(m.differs)el(dd,'small','NVD now publishes: '+(m.published||'nothing'))
+ }
+ if(row.withdrawn)el(box,'p','CISA removed this CVE from the KEV catalog. The earlier Active assessment and its inputs stay in force, so Automatable cannot be edited. Reachability can still be recorded.','notice')
+ if(row.held?.length)el(box,'p','A public source changed or removed: '+row.held.map(k=>heldNames[k]||k).join(', ')+'. That alone would lower the priority, so the earlier values stay in force. Run triage on this asset to use the new ones.','notice')
 }
 function affected(parent,rows,selected){
  const box=panel(parent,'Affected assets',{scope:fmt(rows.length)})
@@ -186,7 +192,7 @@ function review(parent,row,chosen){
  }
  field('Reachability','reach',Object.entries(reaches).map(([k,[label]])=>[k,label]))
  field('Code path','code',[['unknown','Unknown'],['called','Function called'],['not_called','No call observed']])
- field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
+ if(row.editable!==false)field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
  const from=el(form,'div')
  const wrap=el(form,'label',null,'field');el(wrap,'span','Your evidence')
  const input=el(wrap,'input');input.placeholder='Trace, configuration or ticket (required)';input.required=true;input.maxLength=500
@@ -203,18 +209,35 @@ function review(parent,row,chosen){
   values[key]=controls[key].value=value;basis[key]={...origin,value};showBasis();input.focus()
   notify('Value selected below. Write down what you checked, then confirm.')
  }
- if(chosen)for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
+ if(chosen&&row.editable!==false)for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
  const save=button(form,'Confirm and reassess',null,{kind:'primary'});save.type='submit';save.onclick=null
  const problem=el(form,'p',null,'form-error');problem.setAttribute('role','alert')
+ const clash=el(form,'div');clash.setAttribute('role','alert')
  el(box,'p','Can external input reach the affected function? A WAF alone is not sufficient evidence. System exposure is edited in Assets.','quiet')
  form.onsubmit=async e=>{
-  e.preventDefault();save.disabled=true;problem.textContent=''
+  e.preventDefault();save.disabled=true;problem.textContent='';clash.replaceChildren()
   try{
-   await send({action:'review',id:row.id,at:row.at,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto,
+   const r=await send({action:'review',id:row.id,at:row.at,seen:row.review_seq,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto,
     adopted:Object.values(basis).filter(b=>b.run).map(b=>({run:b.run,index:b.index}))})
+   if(r.conflict){
+    const note=el(clash,'div',null,'note');el(note,'strong','Another review was saved first. Yours is not saved.')
+    reviewRecord(note,{...r.conflict,at:r.conflict.saved,disposition:r.conflict.reach,value:r.conflict.auto})
+    el(note,'p','The decision is now '+r.conflict.decision+'. Your text is kept. Confirm again to replace that review.')
+    row.review_seq=r.conflict.seq;row.at=r.conflict.at;save.disabled=false;return
+   }
    notify('Review saved. The decision was recalculated.');refresh()
   }catch(err){problem.textContent=err.message;save.disabled=false}
  }
+ if(row.reviews?.length){
+  const past=el(box,'details',null,'log');el(past,'summary','All reviews ('+row.reviews.length+')')
+  for(const r of row.reviews)reviewRecord(el(past,'div',null,'note'),r)
+ }
+}
+function reviewRecord(parent,r){
+ const codes={called:'Function called',not_called:'No call observed'}
+ el(parent,'small',stamp(r.at)+' · '+[(reaches[r.disposition]||[r.disposition])[0],codes[r.code_path],r.value&&'Automatable: '+title(r.value)].filter(Boolean).join(' · '))
+ el(parent,'p',r.evidence)
+ for(const a of r.adopted||[])el(parent,'small','Started from an AI suggestion ('+a.model+'): "'+a.quote+'"')
 }
 function history(parent,rows){
  const box=panel(parent,'Decision history',{scope:fmt(rows.length)}),list=el(box,'ol',null,'history')
@@ -422,6 +445,8 @@ function settings(data){
  button(privacy,'Run the offline demo',()=>$('#demo').click(),{symbol:'play'})
 }
 // The daily check sends package names, so it stays off until the user sets it.
+const covered={full:r=>'All '+plural(r.checked,'package'),partial:r=>fmt(r.checked)+' of '+fmt(r.checked+r.unchecked)+' packages',
+ none:r=>'None of '+plural(r.unchecked,'package'),empty:()=>'No packages listed'}
 const checkStates={ok:['Up to date','var(--green)'],partial:['Incomplete, will retry','var(--amber)'],failed:['Failed, will retry','var(--red)'],
  running:['Checking','var(--blue)'],waiting:['Waiting for the first check','var(--grey)'],not_triaged:['Run triage first','var(--grey)'],
  no_sbom:['No SBOM attached','var(--grey)'],scan_file:['Scan file: scan again instead','var(--grey)']}
@@ -433,9 +458,9 @@ function sbomChecks(data){
   return
  }
  if(!data.rechecks.length){el(box,'p','No assets yet.','quiet');return}
- table(box,['Asset','Status','Last complete check','New in last check','Not checkable','Next'],data.rechecks,(r,[name,state,last,found,unchecked,next])=>{
-  el(name,'strong',r.name);dotLabel(state,...checkStates[r.state]);el(last,'span',r.success?stamp(r.success):'—')
-  el(found,'span',fmt(r.found),'num');const u=el(unchecked,'span',fmt(r.unchecked),'num');u.title='Packages without a usable version'
+ table(box,['Asset','Status','Last complete check','New in last check','Checked','Next'],data.rechecks,(r,[name,state,last,found,checked,next])=>{
+  el(name,'strong',r.name);dotLabel(state,...(r.coverage==='none'&&r.state==='ok'?['Nothing could be checked','var(--amber)']:checkStates[r.state]));el(last,'span',r.success?stamp(r.success):'—')
+  el(found,'span',r.coverage==='none'?'—':fmt(r.found),'num');const u=el(checked,'span',covered[r.coverage]?.(r)||'—');u.title='The others have no usable version or ecosystem'
   el(next,'span',r.next&&r.state!=='running'?until(r.next):'—')
  })
  const row=el(box,'div',null,'row'),b=button(row,'Check now',async()=>{

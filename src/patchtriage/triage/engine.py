@@ -20,11 +20,12 @@ and tagged, so a network blip never aborts a 2,000-finding run.
 from __future__ import annotations
 
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional, Protocol
 
-from ..models import Finding
+from ..models import FIX_STATES, Finding, normalize_ecosystem
 from .. import policy
 from ..ssvc import assess, triage_from_assessment
 from .providers import (
@@ -117,12 +118,41 @@ class RulesBackend(SSVCBackend):
     """Backward-compatible name for the deterministic SSVC backend."""
 
 
+# Text read from a scan file can name internal packages and projects. Only text
+# that PatchTriage fetched from a public source itself is known to be public.
+_PUBLIC_ID = re.compile(r"(?:CVE|GHSA|PYSEC|RUSTSEC|GO|OSV|MAL|DSA|DLA|DEBIAN|USN|UBUNTU|ALPINE|ALAS|ALSA|RHSA|RLSA|SUSE|CGA)"
+                        r"[-:][A-Z0-9:.\-]{3,40}", re.I)
+_VERSION_WORDS = {"alpha", "beta", "rc", "dev", "post", "pre", "preview", "final", "ga", "release", "jre", "el",
+                  "deb", "ubuntu", "build", "lts", "sp", "incompatible"}
+_ECOSYSTEMS = {"npm", "pypi", "golang", "maven", "nuget", "rubygems", "crates.io", "packagist", "githubactions",
+               "debian", "ubuntu", "alpine", "rpm", "redhat", "rocky", "almalinux", "amazon", "oracle", "suse",
+               "hex", "pub", "swift", "cocoapods", "conan"}
+
+
+def _plain_version(value: str) -> str:
+    """The version, unless it contains a word that is not usual in versions."""
+    words = re.findall(r"[a-z]+", value.lower())
+    plain = len(value) <= 60 and re.fullmatch(r"[\w.:+~\-]*", value, re.ASCII) and \
+        re.match(r"v?\d", value) and all(len(w) == 1 or w in _VERSION_WORDS for w in words)
+    return value if plain else ""
+
+
+def _public_package(f: Finding) -> bool:
+    """OSV.dev matched the package itself, or a vendor advisory names it."""
+    if f.reported_by == ["osv-sbom"]:
+        return True
+    name = f.package.name.lower()
+    return any(name in re.split(r"[\s,;()]+", product.lower())
+               for advisory in f.enrichment.vendor_advisories for product in advisory.products)
+
+
 def _finding_payload(f: Finding) -> str:
     """What an AI provider receives about one finding.
 
-    An allow-list: public vulnerability facts, the package, and the SSVC
-    categories. Host and repository names, owners, notes, context sources,
-    scanner references and local paths never leave the machine.
+    An allow-list: the vulnerability ID, public scores, the SSVC categories,
+    and names and text only when they are known to be public. Host, repository
+    and package names of a scan file, owners, notes, context sources, scanner
+    references and local paths never leave the machine.
     """
     decision = _decide(f, "ssvc")
     points = {key: {k: value[k] for k in ("value", "label", "confidence", "needs_confirmation")}
@@ -131,14 +161,19 @@ def _finding_payload(f: Finding) -> str:
     enrichment = f.enrichment.model_dump(mode="json", include={
         "epss_score", "epss_percentile", "in_cisa_kev", "kev_ransomware", "kev_due_date",
         "nvd_cvss_score", "nvd_cvss_vector", "nvd_cvss_version", "cwe_ids"})
+    from_osv = f.reported_by == ["osv-sbom"]
     return json.dumps({
-        "vuln_id": f.vuln_id,
-        "title": f.title[:300],
-        "description": f.description[:600],
+        "vuln_id": f.vuln_id if _PUBLIC_ID.fullmatch(f.vuln_id) else "not a public ID",
+        "title": f.title[:300] if from_osv else "",
+        "description": f.description[:600] if from_osv else "",
         "severity": f.severity.value,
         "cvss_score": f.cvss_score,
-        "package": f.package.model_dump(mode="json", include={
-            "name", "version", "ecosystem", "fixed_version", "fix_state"}),
+        "package": {
+            "name": f.package.name if _public_package(f) else "the affected package (name withheld)",
+            "ecosystem": f.package.ecosystem if normalize_ecosystem(f.package.ecosystem) in _ECOSYSTEMS else "",
+            "version": _plain_version(f.package.version),
+            "fixed_version": _plain_version(f.package.fixed_version),
+            "fix_state": f.package.fix_state if f.package.fix_state in FIX_STATES else ""},
         "enrichment": enrichment,
         "public_exploit_references": len(f.enrichment.exploit_references),
         "ssvc_assessment": {**points, **{k: decision["ssvc"][k] for k in (

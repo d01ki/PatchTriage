@@ -22,14 +22,14 @@ class Element {
 }
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function start(respond, search='', pathname='/', writes=null) {
+function start(respond, search='', pathname='/', writes=null, answer=null) {
   const nodes={}, requests=[], timers=[], location={pathname,search,hash:''};
   const history={pushState(_,__,url){[location.pathname,location.search]=[url.split('?')[0],url.includes('?')?'?'+url.split('?')[1]:'']}};
   const window={addEventListener(){},history,innerHeight:900};
   const find=s=>nodes[s]??=new Element(s);
   const document={createElementNS:(_,t)=>new Element(t),createElement:t=>new Element(t),querySelector:find,
     querySelectorAll:()=>find('nav').children};
-  const fetch=async(url,options)=>{if(writes&&options){writes.push(JSON.parse(options.body));return ok({ok:true})}assert.equal(options,undefined,'no automatic writes');requests.push(url);return respond(url)};
+  const fetch=async(url,options)=>{if(writes&&options){writes.push(JSON.parse(options.body));return ok(answer?answer():{ok:true})}assert.equal(options,undefined,'no automatic writes');requests.push(url);return respond(url)};
   vm.runInNewContext(script,{document,location,window,fetch,URLSearchParams,setInterval(f){timers.push(f)},setTimeout(){},TARGETS:[],notify(){}});
   return {nodes,requests,poll:timers.at(-1),main:find('#monitor main'),status:find('#monitor-status')};
 }
@@ -131,9 +131,9 @@ const assetRow=(id,exposure)=>({id,at:'2026-01-01T00:00:00Z',cve:'CVE-2020-1234'
   outcomes:{yes:'Scheduled',no:'Defer'},points:['exploitation','system_exposure','automatable','human_impact'].map(point)});
 const aiNote=(finding,value,more)=>({field:'automatable',value,quote:'quote for '+finding,confidence:'low',assumptions:'',missing:'check '+finding,evidence_ids:['e'.repeat(64)],conflict:'',caution:'',
   role:'triage',at:'2026-01-01T00:00:00Z',model:'m',run:finding==='a'?1:2,index:0,finding,current:true,...more});
-const openDetail=async (notes,finding,writes=null)=>{
-  const detail={cve:'CVE-2020-1234',feeds:{},decisions:[assetRow('a','open'),assetRow('b','small')],knowledge:[],notes,settings:{agents:true}};
-  const app=start(url=>ok(url.startsWith('/api/vulnerability')?detail:sample()),'?cve=CVE-2020-1234'+(finding?'&finding='+finding:''),'/vulnerability',writes);
+const openDetail=async (notes,finding,writes=null,answer=null,change=r=>r)=>{
+  const detail={cve:'CVE-2020-1234',feeds:{},decisions:[change(assetRow('a','open')),assetRow('b','small')],knowledge:[],notes,settings:{agents:true}};
+  const app=start(url=>ok(url.startsWith('/api/vulnerability')?detail:sample()),'?cve=CVE-2020-1234'+(finding?'&finding='+finding:''),'/vulnerability',writes,answer);
   await settle();await settle();
   return {...app,uses:()=>app.main.all(n=>n.tag==='button'&&n.text.includes('Use in review'))};
 };
@@ -160,4 +160,26 @@ test('a suggestion keeps what the analyst wrote and is sent as its origin', asyn
   const submit=()=>app.main.all(n=>n.tag==='form')[0].onsubmit({preventDefault(){}});
   await submit();
   assert.deepEqual(writes[0].adopted,[{run:3,index:0}]);assert.equal(writes[0].auto,'no');assert.equal(writes[0].evidence,'ticket 42');
+});
+
+test('a review that another page saved first is shown and the text is kept', async () => {
+  const record={seq:4,saved:'2026-01-02T00:00:00Z',at:'2026-01-02T00:00:01Z',reach:'reachable',code_path:'called',auto:'no',evidence:'first analyst',decision:'Defer'};
+  const replies=[{ok:false,conflict:record},{ok:true}],writes=[],app=await openDetail([],'a',writes,()=>replies.shift());
+  const input=app.main.all(n=>n.tag==='input')[0];input.value='second analyst';
+  const form=app.main.all(n=>n.tag==='form')[0];
+  await form.onsubmit({preventDefault(){}});
+  assert.match(app.main.text,/Another review was saved first.*first analyst.*now Defer/s);assert.equal(input.value,'second analyst');
+  await form.onsubmit({preventDefault(){}});
+  assert.deepEqual(writes.map(w=>[w.seen,w.at]),[[0,'2026-01-01T00:00:00Z'],[4,'2026-01-02T00:00:01Z']]);
+});
+
+test('held and differing inputs are explained and cannot be edited', async () => {
+  const change=row=>Object.assign(row,{held:['vector'],metrics:[{key:'vector',used:'AU:Y',published:'AU:N',source:'earlier record',differs:true}],
+    reviews:[{at:'2026-01-01T00:00:00Z',disposition:'reachable',code_path:'called',value:'',evidence:'old proof',adopted:[]}]});
+  const app=await openDetail([],'a',null,null,change);
+  assert.match(app.main.text,/AU:Y.*earlier record.*NVD now publishes: AU:N/s);assert.match(app.main.text,/changed or removed: CVSS vector/);
+  assert.match(app.main.text,/All reviews \(1\).*old proof/s);
+  const selects=a=>a.main.all(n=>n.tag==='select').length,editable=selects(app);
+  const held=await openDetail([],'a',null,null,row=>Object.assign(row,{withdrawn:true,editable:false,outcomes:undefined}));
+  assert.match(held.main.text,/Automatable cannot be edited/);assert.equal(selects(held),editable-1);
 });

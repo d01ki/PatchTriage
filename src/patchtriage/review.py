@@ -25,6 +25,28 @@ def prepare(path):
           review INTEGER, run INTEGER, note INTEGER, body TEXT, PRIMARY KEY(review,run,note))""")
 
 
+class Conflict(ValueError):
+    """Another review was saved after this page was opened."""
+    def __init__(self, record):
+        super().__init__("another review was saved first")
+        self.record = record
+
+
+def _conflict(c, ident, seen):
+    newest = c.execute("SELECT * FROM reviews WHERE id=? ORDER BY seq DESC LIMIT 1",(ident,)).fetchone()
+    latest = c.execute("SELECT at,snapshot FROM history WHERE id=? ORDER BY seq DESC LIMIT 1",(ident,)).fetchone()
+    if newest and latest and newest["seq"]!=seen:
+        raise Conflict(dict(seq=newest["seq"],saved=newest["at"],at=latest["at"],reach=newest["disposition"],
+                            code_path=newest["code_path"],auto=newest["value"],evidence=newest["evidence"],
+                            decision=json.loads(latest["snapshot"])["assessment"]["decision_label"]))
+
+
+def conflicting(path, ident, seen):
+    prepare(path)
+    with db(path) as c:
+        _conflict(c,ident,seen)
+
+
 def only_quotes(evidence, notes):
     """Whether the evidence is nothing but text of the adopted suggestion."""
     text = _plain(evidence).strip("\"'“”‘’.,;:!? ")
@@ -32,8 +54,12 @@ def only_quotes(evidence, notes):
 
 
 def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", value="", code_path="unknown",
-            adopted=()):
-    """Record what an analyst found out. ``adopted`` are notes from ``research.adopt``."""
+            adopted=(), seen=None):
+    """Record what an analyst found out. ``adopted`` are notes from ``research.adopt``.
+
+    ``seen`` is the last review the analyst saw (0 for none). A newer one raises
+    Conflict, because it may not have changed the finding itself.
+    """
     if code_path not in {"unknown","called","not_called"}:
         raise ValueError("invalid call path")
     if disposition not in {"unknown","possible","reachable","unreachable"}:
@@ -51,11 +77,16 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
         row = c.execute("SELECT * FROM watched WHERE id=? AND enabled=1",(ident,)).fetchone()
-        latest = c.execute("SELECT at FROM history WHERE id=? ORDER BY seq DESC LIMIT 1",
+        latest = c.execute("SELECT at,snapshot FROM history WHERE id=? ORDER BY seq DESC LIMIT 1",
                            (ident,)).fetchone()
+        if seen is not None:
+            _conflict(c,ident,seen)
         if not row or not latest or last_at!=latest[0] or (row["target"],row["revision"]) not in valid:
             raise ValueError("reload the latest finding")
         raw = json.loads(row["raw"])
+        if field and json.loads(latest["snapshot"])["withdrawn"]:
+            # It would have no effect now and appear later, when the CVE is listed again.
+            raise ValueError("inputs are held while the KEV entry is removed")
         if field:
             raw["ssvc_inputs"][field] = value
             c.execute("UPDATE watched SET raw=? WHERE id=?",(dump(raw),ident))
@@ -108,8 +139,9 @@ def project(path, rows, detail=False):
             exposure=row["inputs"]["asset"]["system_exposure"],
             code_path=note.get("code_path","unknown") if current else "unknown",
             evidence=note.get("evidence","") if current else "",
-            review=bool(a["needs_confirmation"] or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
-            missing=a["needs_confirmation"],refs=row["evidence"],
+            held=row.get("held",[]),metrics=row.get("metrics",[]),
+            review=bool(a["needs_confirmation"] or row.get("held") or row["withdrawn"] or reach in ("unknown","possible") or not current or note.get("code_path")=="unknown"),
+            missing=a["needs_confirmation"],editable=not row["withdrawn"],refs=row["evidence"],
             policy=policy.evaluate(Finding.model_validate(row["inputs"]),a) if latest else None))
         if detail:
             result[-1]["reviews"] = past.get(row["id"],[]) if latest else []

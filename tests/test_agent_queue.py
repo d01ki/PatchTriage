@@ -1,5 +1,6 @@
 """What the agents send, when they try again, and what counts toward the limit."""
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock
@@ -159,17 +160,17 @@ def test_a_request_over_midnight_is_sent_once(tmp_path, clock, model):
 
 
 # B05
-@pytest.mark.parametrize("provider", ["anthropic", "openai"])
-@pytest.mark.parametrize("reply,status", [(429, "HTTP 429"), (503, "HTTP 503"), (None, "Timeout")])
-def test_one_reservation_is_one_request(tmp_path, clock, monkeypatch, provider, reply, status):
-    """Counted by a server on this computer, because an SDK has its own transport."""
-    if provider == "anthropic":
-        pytest.importorskip("anthropic")
+REAL = providers.make_provider
+
+
+@contextmanager
+def endpoint(monkeypatch, provider, reply):
+    """A provider on this computer. An SDK has its own transport, so count there."""
     sent, release = [], threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            sent.append(self.path)
+            sent.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
             if reply is None:
                 release.wait(5)
                 return
@@ -183,24 +184,31 @@ def test_one_reservation_is_one_request(tmp_path, clock, monkeypatch, provider, 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
-    for key, value in (("PATCHTRIAGE_AI_PROVIDER", provider), ("PATCHTRIAGE_DAILY_CALLS", "1"), ("NO_PROXY", "127.0.0.1"),
+    for key, value in (("PATCHTRIAGE_AI_PROVIDER", provider), ("PATCHTRIAGE_AI_MODEL", "test"), ("NO_PROXY", "127.0.0.1"),
                        ("no_proxy", "127.0.0.1"), ("ANTHROPIC_API_KEY", "test"), ("ANTHROPIC_BASE_URL", base),
                        ("PATCHTRIAGE_AI_BASE_URL", base)):
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(providers, "make_provider", REAL)
-    monkeypatch.setattr(providers, "AGENT_TIMEOUT", .5, raising=False)
-    path, records = tmp_path / "w.db", {"nvd": dict(NVD, evidence_id="e1")}
     try:
-        assert research.attempt(path, KEY, records)[1] == status
-        assert len(sent) == 1 and research.remaining(path) == 0
-        assert research.attempt(path, KEY, records)[1] == "budget" and len(sent) == 1
+        yield sent
     finally:
         release.set()
         server.shutdown()
         server.server_close()
 
 
-REAL = providers.make_provider
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+@pytest.mark.parametrize("reply,status", [(429, "HTTP 429"), (503, "HTTP 503"), (None, "Timeout")])
+def test_one_reservation_is_one_request(tmp_path, clock, monkeypatch, provider, reply, status):
+    if provider == "anthropic":
+        pytest.importorskip("anthropic")
+    monkeypatch.setenv("PATCHTRIAGE_DAILY_CALLS", "1")
+    monkeypatch.setattr(providers, "make_provider", REAL)
+    monkeypatch.setattr(providers, "AGENT_TIMEOUT", .5)
+    path, records = tmp_path / "w.db", {"nvd": dict(NVD, evidence_id="e1")}
+    with endpoint(monkeypatch, provider, reply) as sent:
+        assert research.attempt(path, KEY, records)[1] == status
+        assert len(sent) == 1 and research.remaining(path) == 0
+        assert research.attempt(path, KEY, records)[1] == "budget" and len(sent) == 1
 
 
 # B06
