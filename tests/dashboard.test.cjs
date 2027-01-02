@@ -56,14 +56,16 @@ test('all views render hostile text without markup and without automatic writes'
 });
 
 test('the agent pipeline shows its state, queue and reasons', async () => {
-  const activity=[{id:1,cve:'CVE-2020-1234',role:'triage',status:'HTTP 401',at:'2026-01-01T00:00:00Z',provider:'p',model:'m',version:'4',answer:'[]',cost_usd:null}];
+  const step={role:'intelligence',reused:0,status:'ok',at:'2026-01-01T00:00:00Z',provider:'p',model:'m',prompt:'6',answer:'[]',dropped:'{"no matching quote":2}',cost_usd:'0'};
+  const activity=[{id:'i',cve:'CVE-2020-1234',finding:'f',target:'<b>asset',at:'2026-01-01T00:00:00Z',cost_usd:'0.01',unknown:1,
+    steps:[step,{...step,role:'triage',status:'HTTP 401',dropped:'{}',cost_usd:null}]}];
   const queue=[{id:'f',cve:'CVE-2020-1234',target:'<img src=x>',package:'demo',decision:'Scheduled'}];
   const view=async agents=>{
     const app=start(()=>ok({...sample(),activity,agents:{problem:'',paused:'',left:7,waiting:1,queue,automatic:true,running:[],version:'1',...agents},settings:{agents:true,daily:'10',automatic:true}}),'','/activity');
     await settle();return [app.main.text,app.main.all(n=>n.tag==='button'&&n.text.includes('Research next finding'))[0]];
   };
   let [text,next]=await view({});
-  for(const part of ['Automatic','7 of 10 requests left today','1 finding waiting','<img src=x>','API key rejected'])assert.ok(text.includes(part),part);
+  for(const part of ['Automatic','7 of 10 requests left today','1 finding waiting','<img src=x>','API key rejected','<b>asset','USD 0.01 plus 1 request of unknown cost','estimated cost USD 0','estimated cost unknown','Notes discarded: 2 no matching quote'])assert.ok(text.includes(part),part);
   assert.ok(!next.disabled);
   [text]=await view({paused:new Date(Date.now()+6e5).toISOString()});assert.match(text,/Paused.*Automatic research continues in 10 min.*Last problem: API key rejected/s);
   [text,next]=await view({problem:'No AI provider is configured.'});assert.ok(text.includes('Setup needed')&&next.disabled);

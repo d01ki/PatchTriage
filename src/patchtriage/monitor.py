@@ -279,5 +279,5 @@ def refs(path, keys):
 
 def read(path, key):
     with db(path) as c:
-        return {r["source"]: dict(json.loads(r["body"]), evidence_id=r["hash"])
+        return {r["source"]: dict(json.loads(r["body"]), evidence_id=r["hash"], seen=r["seen"])
                 for r in c.execute("SELECT * FROM evidence WHERE current=1 AND cve=?", (key,))}

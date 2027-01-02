@@ -193,11 +193,37 @@ def advance(path,feed):
         return len(events)
 
 
-def timeline(path,targets):
+LATEST = "SELECT max(seq) FROM history GROUP BY id"
+
+
+def timeline(path,targets,latest=False,cve=None,ident=None,limit=None):
+    """Assessments, newest first. ``limit`` counts versions per finding.
+
+    The history grows with every feed change, so a page that lists findings must
+    ask for ``latest`` only.
+    """
     valid = {(t["id"],t.get("input_revision",0)):t["name"] for t in targets}
     with db(path) as c:
+        where, args = "enabled=1", []
+        for column,value in (("cve",cve),("watched.id",ident)):
+            if value is not None:
+                where += f" AND {column}=?"
+                args.append(value)
+        if latest:
+            where += f" AND seq IN ({LATEST})"
+        elif limit:
+            where += (" AND seq IN (SELECT seq FROM (SELECT seq,row_number() OVER (PARTITION BY id ORDER BY seq DESC) n "
+                      "FROM history WHERE id IN (SELECT id FROM watched WHERE cve=?)) WHERE n<=?)")
+            args += [cve,limit]
         return [dict(id=r["id"],target_id=r["target"],target=valid[(r["target"],r["revision"])],cve=r["cve"],
                      at=r["at"],**json.loads(r["snapshot"]))
-                for r in c.execute("SELECT * FROM watched JOIN history USING(id) "
-                                   "WHERE enabled=1 ORDER BY seq DESC")
+                for r in c.execute("SELECT * FROM watched JOIN history ON history.id=watched.id "
+                                   "WHERE "+where+" ORDER BY seq DESC",args)
                 if (r["target"],r["revision"]) in valid]
+
+
+def versions(path,cve):
+    """How many assessments each finding of a CVE has."""
+    with db(path) as c:
+        return dict(c.execute("SELECT id,count(*) FROM history WHERE id IN "
+                              "(SELECT id FROM watched WHERE enabled=1 AND cve=?) GROUP BY id",(cve,)).fetchall())

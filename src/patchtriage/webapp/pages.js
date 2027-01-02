@@ -130,10 +130,11 @@ function vulnerability(data){
  const summary=f.kev?.description||f.nvd?.description||f.cve?.title||f.github?.title
  if(summary)el(root,'p',summary,'lead')
  const grid=el(root,'div',null,'detail'+(row?'':' single')),main=el(grid,'div'),side=row?el(grid,'div'):null
- if(row){why(main,row);affected(side,latest,row);review(side,row,chosen);history(side,data.decisions.filter(r=>r.id===row.id))}
+ if(row){why(main,row);affected(side,latest,row);review(side,row,chosen);history(side,data.decisions.filter(r=>r.id===row.id),data.versions?.[row.id])}
  intelligenceCard(main,data)
  if(data.settings.agents)agentCard(main,data,chosen,latest.length)
 }
+let historySize=0
 const heldNames={vector:'CVSS vector',cwe:'CWE',exploit_references:'public exploit references',ssvc_exploitation:'CISA exploitation status',ssvc_automatable:'CISA automatable status',ssvc_technical_impact:'CISA technical impact'}
 function why(parent,row){
  const box=panel(parent,'Why '+row.decision+'?',{scope:row.package+' '+row.version+' on '+row.target})
@@ -239,14 +240,15 @@ function reviewRecord(parent,r){
  el(parent,'p',r.evidence)
  for(const a of r.adopted||[])el(parent,'small','Started from an AI suggestion ('+a.model+'): "'+a.quote+'"')
 }
-function history(parent,rows){
- const box=panel(parent,'Decision history',{scope:fmt(rows.length)}),list=el(box,'ol',null,'history')
+function history(parent,rows,total=rows.length){
+ const box=panel(parent,'Decision history',{scope:fmt(total)}),list=el(box,'ol',null,'history')
  const reasons={kev:'KEV',nvd:'NVD',cve:'CVE.org',exploitdb:'Exploit-DB','asset / analyst':'asset context or analyst input'}
  for(const r of rows){
   const item=el(list,'li',null,r.latest?'':'previous');decisionBadge(item,r.decision)
   el(item,'span',stamp(r.at));el(item,'small','Changed by '+r.reason.map(k=>reasons[k]||k).join(', '))
   el(item,'code',r.path)
  }
+ if(total>rows.length)button(box,'Show older ('+fmt(total-rows.length)+')',()=>{historySize=rows.length+200;refresh()},{kind:'small'})
 }
 function intelligenceCard(parent,data){
  const box=panel(parent,'Public intelligence',{scope:'Global'}),entries=Object.entries(data.feeds)
@@ -256,11 +258,12 @@ function intelligenceCard(parent,data){
   x:v=>[fmt(v.today)+' posts in 24 hours',fmt(v.previous)+' in the preceding 24 hours',v.partial&&'partial sample'],
   github:v=>[v.alias,v.title],cve:v=>[v.product,v.title],exploitdb:v=>[v.poc.length?plural(v.poc.length,'public exploit'):'No public exploit listed']}
  for(const [name,v] of entries){
-  const item=el(box,'section',null,'record');el(item,'h3',sourceNames[name]||name)
+  const item=el(box,'section',null,'record');el(item,'h3',sourceNames[name]||name);item.id='record-'+name;item.tabIndex=-1
   const body=el(item,'div')
   el(body,'p',(facts[name]?.(v)||[]).filter(Boolean).join(' · '))
   if(v.names?.length)el(body,'p','Also known as '+v.names.join(', '))
-  if(name==='nvd'&&v.description)el(body,'p',v.description)
+  if(v.description)el(body,'p',v.description)
+  if(v.seen)el(body,'small',(v.expired?'Looked up earlier, now out of date: ':'Collected ')+stamp(v.seen),'quiet')
   for(const url of new Set([name==='x'||name==='epss'||name==='exploitdb'?'':v.url,...(v.poc||[])].filter(Boolean)))link(body,url)
   el(body,'small','Evidence '+String(v.evidence_id).slice(0,12)).title=v.evidence_id
  }
@@ -283,12 +286,15 @@ function agentCard(parent,data,row,assets){
   try{
    const r=await send({action:'research',cve:data.cve,...payload});out.replaceChildren()
    if(!r.notes.length)el(out,'p','No suggestion. '+agentReason(r.status)+'.','quiet')
-   for(const n of r.notes)note(out,n,row)
+   for(const n of r.notes)note(out,n,row,data.feeds)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
  // Product notes fit every asset. Assessment notes belong to one of them.
  const notes=(data.notes||[]).filter(n=>!n.finding||n.finding===row?.id)
- for(const n of notes.filter(n=>n.current))note(out,n,row)
+ const present=notes.filter(n=>n.current)
+ for(const n of present)note(out,n,row,data.feeds)
+ const silent=Object.keys(noteNames).filter(k=>!present.some(n=>n.field===k))
+ if(present.some(n=>n.role==='intelligence')&&silent.length)el(out,'p','Not stated in the records: '+silent.map(k=>noteNames[k].toLowerCase()).join(', ')+'.','quiet')
  run('Research product',{})
  if(row)run('Suggest assessment',{id:row.id})
  else if(assets)el(box,'p','Select an affected asset to see or request suggestions for it.','quiet')
@@ -296,17 +302,40 @@ function agentCard(parent,data,row,assets){
  if(!old.length)return
  const past=el(box,'details',null,'log');el(past,'summary','Earlier suggestions ('+old.length+')')
  el(past,'p','The records, the asset or the AI settings have changed since. They cannot be used in a review.','quiet')
- for(const n of old){el(past,'small',title(n.role)+' · '+stamp(n.at)+' · '+n.model,'quiet');note(past,n)}
+ for(const n of old){el(past,'small',title(n.role)+' · '+stamp(n.at)+' · '+n.model,'quiet');note(past,n,null,data.feeds)}
 }
-function note(parent,n,row){
+// Open the record a note cites and mark its words. Compared by the full ID.
+function cite(parent,n,feeds){
+ const line=el(parent,'div',null,'row cites');el(line,'small','Evidence:')
+ for(const id of n.evidence_ids){
+  const [name,record]=Object.entries(feeds||{}).find(([,v])=>v.evidence_id===id)||[]
+  if(!name){el(line,'small',String(id).slice(0,12)+(feeds?' (earlier version, no longer current)':''));continue}
+  const source=sourceNames[name]||name
+  button(line,source+(record.seen?', collected '+stamp(record.seen):''),()=>showRecord(name,n.quote),{kind:'link',trailing:'arrow'}).setAttribute('aria-label','Show the quote in the '+source+' record')
+ }
+}
+function showRecord(name,quote){
+ const section=$('#record-'+name);if(!section)return
+ document.querySelectorAll('#monitor mark').forEach(m=>m.replaceWith(document.createTextNode(m.textContent)))
+ const words=(quote||'').trim().split(/\s+/).filter(Boolean).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
+ const found=words.length&&[...section.querySelectorAll('p')].map(p=>[p,new RegExp(words.join('\\s+'),'i').exec(p.textContent)]).find(([,m])=>m)
+ if(found){
+  const [p,m]=found,text=p.textContent
+  p.replaceChildren(document.createTextNode(text.slice(0,m.index)));el(p,'mark',m[0]);p.append(document.createTextNode(text.slice(m.index+m[0].length)))
+ }
+ section.focus();section.scrollIntoView({block:'center'})
+}
+const noteNames={authentication:'Sign-in needed',feature:'Feature or setting needed',versions:'Affected versions'}
+function note(parent,n,row,feeds){
  const box=el(parent,'div',null,'note')
- el(box,'strong',n.field.replaceAll('_',' ')+': '+n.value);badge(box,n.confidence+' confidence')
+ el(box,'strong',(noteNames[n.field]||title(n.field.replaceAll('_',' ')))+': '+n.value);badge(box,n.confidence+' confidence')
  if(n.conflict)el(box,'p',n.conflict,'notice')
  if(n.caution)el(box,'p',n.caution,'notice')
  if(n.quote){el(box,'blockquote',n.quote);el(box,'small','Quote found in the record. Its meaning is not verified.')}
  if(n.assumptions)el(box,'p','Assumptions: '+n.assumptions)
  if(n.missing)el(box,'p','To check: '+n.missing)
- el(box,'small','Evidence: '+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', '))
+ if(noteNames[n.field])el(box,'small','Describes the product, not your asset. It changes no input.')
+ cite(box,n,feeds)
  if(!row||n.conflict||!n.current||n.finding!==row.id)return
  const key={automatable:'auto',reachability:'reach'}[n.field]
  if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
@@ -364,7 +393,7 @@ function agentPipeline(data){
  const line=el(box,'p',null,'agent-line');line.setAttribute('role','status')
  agentView={cards,line,scope,notes:data.decisions.filter(r=>r.suggested).length}
  agentLive(a)
- if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.find(r=>r.status!=='running')?.status)+'.','notice')
+ if(a.paused&&!a.running.length)el(box,'p','Last problem: '+agentReason(data.activity.flatMap(i=>[...i.steps].reverse()).find(r=>r.status!=='running')?.status)+'.','notice')
  el(box,'p',fmt(a.left)+' of '+s.daily+' requests left today · '+plural(a.waiting,'finding')+' waiting'+(a.held?' · '+fmt(a.held)+' set aside, next retry '+until(a.retry):''),'num')
  if(a.queue.length)table(box,['Next','Product','Asset','SSVC decision'],a.queue,(r,[cve,product,target,decision])=>{
   idButton(cve,r.cve,()=>openFinding(r));el(product,'span',r.package);el(target,'span',r.target);decisionBadge(decision,r.decision)
@@ -381,20 +410,29 @@ function agentActivity(data){
  pageHeader('Agent Activity',data)
  agentView=null
  if(data.agents)agentPipeline(data)
- const s=data.settings,box=panel(root,'Requests',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
+ const s=data.settings,box=panel(root,'Investigations',{scope:s.agents?'Limit '+s.daily+' per day':'AI is off',cls:'list'})
  if(!data.activity.length){
   emptyState(box,'sparkles',s.agents?'No agent activity yet':'AI agents are off',
    s.agents?'Open a vulnerability in Intelligence to research the product.':'Collection, matching and SSVC decisions work without AI. Settings lists what would be shared.',
    [[s.agents?'Open Intelligence':'Open Settings',()=>navigate(s.agents?'Intelligence':'Settings')]])
   return
  }
- for(const r of data.activity){
-  const d=el(box,'details',null,'log'),head=el(d,'summary')
-  head.id='log-'+r.id;d.open=openLogs.has(r.id);d.ontoggle=()=>d.open?openLogs.add(r.id):openLogs.delete(r.id)
-  el(head,'strong',r.cve);el(head,'span',title(r.role));badge(head,r.status==='ok'?'Checked':r.status==='running'?'Running':'No result',r.status==='ok'?'green':r.status==='running'?'blue':'orange');el(head,'span',stamp(r.at),'quiet')
-  el(d,'p',r.provider+' · '+r.model+' · prompt '+r.version+' · estimated cost '+(r.cost_usd==null?'unknown':'USD '+r.cost_usd),'quiet')
-  if(!['ok','running'].includes(r.status))el(d,'p',agentReason(r.status)+'.')
-  for(const n of JSON.parse(r.answer))note(d,n)
+ const state=r=>r.status==='ok'?[r.reused?'Reused':'Checked','green']:r.status==='running'?['Running','blue']:['No result','orange']
+ const cost=(usd,unknown)=>usd==null?'unknown':'USD '+usd+(unknown?' plus '+plural(unknown,'request')+' of unknown cost':'')
+ for(const i of data.activity){
+  const d=el(box,'details',null,'log'),head=el(d,'summary'),last=i.steps[i.steps.length-1]
+  head.id='log-'+i.id;d.open=openLogs.has(i.id);d.ontoggle=()=>d.open?openLogs.add(i.id):openLogs.delete(i.id)
+  el(head,'strong',i.cve);el(head,'span',i.target||'Product research');badge(head,...state(last));el(head,'span',stamp(i.at),'quiet')
+  el(d,'p','Estimated cost '+cost(i.cost_usd,i.unknown),'quiet')
+  for(const r of i.steps){
+   const step=el(d,'section',null,'record'),title_=el(step,'h3',title(r.role)+' agent'),body=el(step,'div');badge(title_,...state(r))
+   if(r.model)el(body,'p',r.provider+' · '+r.model+' · prompt '+r.prompt+' · '+(r.reused?'answer of an earlier request, no new cost':r.status==='running'?'in progress':'estimated cost '+cost(r.cost_usd)),'quiet')
+   if(!['ok','running'].includes(r.status))el(body,'p',agentReason(r.status)+'.')
+   const dropped=Object.entries(JSON.parse(r.dropped||'{}'))
+   if(dropped.length)el(body,'p','Notes discarded: '+dropped.map(([why,n])=>fmt(n)+' '+why).join(', ')+'.','quiet')
+   for(const n of JSON.parse(r.answer||'[]'))note(body,n)
+  }
+  button(d,'Open '+i.cve,()=>visit('/vulnerability?cve='+encodeURIComponent(i.cve)+(i.target?'&finding='+encodeURIComponent(i.finding):'')),{kind:'link',trailing:'arrow'})
  }
 }
 

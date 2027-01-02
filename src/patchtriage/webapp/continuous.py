@@ -13,6 +13,10 @@ ACTIVE = False
 _check_now = set()   # workspaces whose user asked for an SBOM check
 _wake = threading.Event()
 _agent_wake = threading.Event()
+WORKERS = 3          # workspaces researched at the same time
+_busy = set()
+_busy_lock = threading.Lock()
+_slots = threading.BoundedSemaphore(WORKERS)
 _reading = {}        # NVD lookups for the agents that are open now
 LOOPBACK = ("localhost","127.0.0.1","::1")
 
@@ -50,10 +54,10 @@ def queued(path,local,rows):
     with monitor.db(local) as c:
         _queue(c)
         past = {r["id"]:r for r in c.execute("SELECT * FROM queue")}
-    now = research.now().isoformat()
+    now, shared = research.now().isoformat(), research.basis("triage")
     for row in rows:
         q = past.get(row["id"])
-        if not q or (q["at"],q["inputs"])!=(row["at"],research.inputs("triage",refs.get(row["cve"],{}),row["exposure"])):
+        if not q or (q["at"],q["inputs"])!=(row["at"],research.inputs("triage",refs.get(row["cve"],{}),row["exposure"],shared)):
             ready.append((False,row))
         elif q["state"]!="done":
             if (q["retry"] or "")<=now:
@@ -133,7 +137,7 @@ def advance(path,local,assets):
     if research.remaining(local) <= 0:
         return dict(cve=None,status="budget")
     result, skipped, offline = dict(cve=None,status="done"), 0, False
-    for row in waiting(path,local,review.project(local,watch.timeline(local,assets))):
+    for row in waiting(path,local,review.project(local,watch.timeline(local,assets,latest=True))):
         records = monitor.read(path,row["cve"])
         if not offline:
             try:
@@ -196,6 +200,31 @@ def recheck_sboms(path,stop):
                 log.warning("SBOM check failed: %s",type(exc).__name__)
 
 
+def research_all(path,stop):
+    """One finding for each workspace, apart from each other: a slow model in one must not hold up the rest."""
+    def work(local):
+        try:
+            with _slots:
+                if not stop.is_set():
+                    assist(path,local,targets.load_targets(local.parent.parent.name))
+        except Exception as exc:
+            log.warning("Automatic review failed: %s",type(exc).__name__)
+        finally:
+            with _busy_lock:
+                _busy.discard(local)
+
+    for local in sorted(path.parent.glob("sessions/*/targets/decisions.sqlite3")):
+        try:
+            if local in _busy or not research.automatic(local) or research.readiness() or research.paused(local):
+                continue
+        except Exception as exc:
+            log.warning("Automatic review failed: %s",type(exc).__name__)
+            continue
+        with _busy_lock:
+            _busy.add(local)
+        threading.Thread(target=work,args=(local,),daemon=True).start()
+
+
 def start(host,stop):
     global ACTIVE
     if (os.getenv("PATCHTRIAGE_DEPLOYMENT_MODE","local").strip().lower()!="local"
@@ -231,12 +260,7 @@ def start(host,stop):
             _agent_wake.clear()
             if stop.is_set():
                 return
-            for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
-                try:
-                    if local.is_file() and research.automatic(local) and not research.readiness() and not research.paused(local):
-                        assist(path,local,targets.load_targets(local.parent.parent.name))
-                except Exception as exc:
-                    log.warning("Automatic review failed: %s",type(exc).__name__)
+            research_all(path,stop)
 
     def sboms():
         for local in path.parent.glob("sessions/*/targets/decisions.sqlite3"):
@@ -270,6 +294,11 @@ def allowed(handler):
             and urlsplit("//"+handler.headers.get("Host","")).hostname in LOOPBACK)
 
 
+def _activity(local,rows):
+    names = {r["id"]:r["target"] for r in rows}
+    return [dict(i,target=names.get(i["finding"],"")) for i in research.investigations(local)]
+
+
 def state(workspace,url):
     params = parse_qs(urlsplit(url).query)
     if params.get("agents") == ["1"]:
@@ -286,7 +315,7 @@ def state(workspace,url):
     assets = targets.load_targets(workspace)
     local = private(workspace)
     watch.setup(local)
-    rows = review.project(local,watch.timeline(local,assets))
+    rows = review.project(local,watch.timeline(local,assets,latest=True))
     agents = None
     if os.getenv("PATCHTRIAGE_AGENTS")=="1":
         open_ = [r for r in rows if r["latest"] and r["missing"] and not r["evidence"]]
@@ -296,11 +325,11 @@ def state(workspace,url):
         queue, held = queued(feed(),local,rows)
         agents = dict(live(local),waiting=len(queue),held=len(held),retry=min(held,default=""),
                       queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
-        for row in view["items"]:
-            row["knowledge"] = research.product_notes(local,row["feeds"])
+        for row,known in zip(view["items"],research.product_notes_for(local,[r["feeds"] for r in view["items"]])):
+            row["knowledge"] = known
     return dict(**view,assets=[dict(id=t["id"],name=t["name"],exposure=t.get("system_exposure","unknown"),
                      kind=t.get("source_kind",""),demo=bool(t.get("demo"))) for t in assets],
-                decisions=rows,agents=agents,activity=research.activity(local),
+                decisions=rows,agents=agents,activity=_activity(local,rows),
                 rechecks=recheck.status(local,assets,lambda t: targets.summary_path(t["id"],workspace).exists())
                     if recheck.enabled() else [],
                 settings=dict(recheck=recheck.enabled(),container=os.getenv("PATCHTRIAGE_LOCAL_CONTAINER")=="1",
@@ -316,18 +345,21 @@ def state(workspace,url):
 
 def vulnerability(workspace,url):
     """Everything known about one CVE: public records and this workspace's decisions."""
-    key = parse_qs(urlsplit(url).query).get("cve",[""])[0].upper()
+    params = parse_qs(urlsplit(url).query)
+    key = params.get("cve",[""])[0].upper()
+    limit = params.get("history",["50"])[0]
+    limit = max(1,min(5000,int(limit))) if limit.isascii() and limit.isdigit() and len(limit)<6 else 50
     if not monitor.CVE.fullmatch(key):
         raise ValueError("invalid CVE")
     local = private(workspace)
     watch.setup(local)
-    rows = [r for r in watch.timeline(local,targets.load_targets(workspace)) if r["cve"]==key]
+    rows = watch.timeline(local,targets.load_targets(workspace),cve=key,limit=limit)
     feeds_ = monitor.read(feed(),key)
     agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
     if agents:
         feeds_ = research.known(local,key,feeds_)
     decisions = review.project(local,rows,detail=True)
-    return dict(cve=key,feeds=feeds_,decisions=decisions,
+    return dict(cve=key,feeds=feeds_,decisions=decisions,versions=watch.versions(local,key),
                 knowledge=research.product_notes(local,feeds_) if agents else [],
                 notes=research.suggestions(local,key,feeds_,[(r["id"],r["at"],r["exposure"]) for r in decisions
                                                             if r["latest"]]) if agents else [],
@@ -357,7 +389,7 @@ def check_connection(source):
 
 def finding(local,assets,ident):
     """The current version of one finding, or None."""
-    rows = review.project(local,watch.timeline(local,assets))
+    rows = review.project(local,watch.timeline(local,assets,latest=True,ident=ident))
     return next((r for r in rows if r["latest"] and r["id"]==ident),None)
 
 

@@ -319,7 +319,7 @@ def test_a_failed_lookup_does_not_block_the_queue(tmp_path, monkeypatch):
     monkeypatch.setattr(research, "remaining", lambda _: 5)
     monkeypatch.setattr(research, "investigate", lambda path, cve, *_, **__: ([{"field": "x"}], "ok"))
     monkeypatch.setattr(continuous, "waiting", lambda *_: rows)
-    monkeypatch.setattr(continuous.watch, "timeline", lambda *_: [])
+    monkeypatch.setattr(continuous.watch, "timeline", lambda *_, **__: [])
     monkeypatch.setattr(continuous.review, "project", lambda *_: [])
     assert continuous.advance(feed, tmp_path / "w.db", [])["cve"] == "CVE-2026-1000"
     assert lookup.call_count == 1

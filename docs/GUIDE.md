@@ -838,7 +838,10 @@ first and keeps your text. **All reviews** lists every earlier one.
 Two agents work in sequence, and neither decides a priority:
 
 1. The **intelligence agent** reads the public records of a CVE and describes the
-   product, its usual placement, the attack conditions and the impact.
+   product, its usual placement and the impact. It lists the sign-in, the feature
+   and the versions an attack needs separately, each with its quote and a question
+   for you. They describe the product and never change an input. What the records
+   do not say is shown as not stated.
 2. The **triage agent** receives the checked notes of the first one, the same
    public records and one exposure category. It proposes values for unconfirmed
    SSVC inputs, or a question for the analyst.
@@ -869,6 +872,14 @@ Findings with a checked suggestion carry an **AI note** mark in Triage.
   evidence or a changed asset brings a finding back at once. This survives a restart.
 - One request of the daily limit is one request to the provider. PatchTriage turns
   off the automatic retries of the client library here.
+- The source next to a suggestion opens the cited record with the quoted words
+  marked. An earlier version of a record is named as such and is not linked.
+- Agent Activity lists each investigation with its requests, reused answers,
+  discarded notes and cost. An unknown cost is not counted as zero, and a reused
+  answer is not counted twice.
+- Up to three browser workspaces are researched at the same time, one finding each.
+- A new version of the prompt, the criteria or the answer format never reuses an
+  older answer. The older ones stay readable.
 - **Suggest assessment** on a vulnerability page counts for the queue as well.
   **Research product** does not, because it answers nothing about your asset.
 - **Test connection** in Settings checks the key and the model without a paid
@@ -880,7 +891,7 @@ Monitor agents send a CVE, selected public record fields, hashes, checked notes 
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 
-Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. Also run `docker compose config --quiet`.
+Offline checks: `scripts/check.sh` runs the Python, Node, verification and browser checks in parallel. CI runs it with `CHECK_STRICT=1`, which fails when an optional check is not installed. Also run `docker compose config --quiet`.
 
 
 For the browser smoke test, install Playwright in the test environment and run

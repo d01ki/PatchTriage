@@ -9,6 +9,7 @@ async function send(payload){
  return r.json()
 }
 function visit(path){
+ historySize=0
  if(location.pathname+(location.search||'')!==path||location.hash)window.history.pushState(null,'',path)
  showRoute()
 }
@@ -135,7 +136,7 @@ async function refresh(){
  try{
   if(view==='Vulnerability'){
    const cve=new URLSearchParams(location.search).get('cve')||''
-   const [detail,state]=await Promise.all([load('/api/vulnerability?cve='+encodeURIComponent(cve)),load('/api/monitor?')])
+   const [detail,state]=await Promise.all([load('/api/vulnerability?cve='+encodeURIComponent(cve)+(historySize?'&history='+historySize:'')),load('/api/monitor?')])
    if(generation!==id)return
    statusBox.replaceChildren();sidebar(state);root.replaceChildren();rendered=view;root.className='view-vulnerability';vulnerability(detail)
    return

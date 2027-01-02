@@ -305,6 +305,9 @@ nav .live{margin-left:auto;flex:none}
 .findings td .badge+.badge{margin-left:6px}
 .findings .class-name{display:block;margin-top:2px;color:var(--secondary);font-size:13px}
 .note small{display:block}
+.note .cites{gap:4px 10px;flex-wrap:wrap}
+.record mark{padding:0 2px;border-radius:3px;background:var(--orange-tint);color:inherit}
+.log .record h3 .badge{margin:6px 0 0}
 .note :is(p,small){color:var(--secondary)}
 .log{border-top:1px solid var(--line-soft)}
 .log summary{display:flex;align-items:center;gap:14px;min-height:48px;cursor:pointer}
