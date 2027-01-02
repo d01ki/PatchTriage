@@ -977,6 +977,37 @@ def test_bundled_fonts_are_served_offline_without_session_cookie(enhanced_server
         assert excinfo.value.code == 404
 
 
+def test_only_three_licensed_font_families_are_bundled_and_used():
+    from importlib.resources import files
+
+    web = files("patchtriage") / "webapp"
+    names = sorted(p.name for p in (web / "fonts").iterdir())
+    assert names == ["Inter-OFL.txt", "Inter.woff2", "JetBrainsMono-OFL.txt", "JetBrainsMono.woff2",
+                     "Outfit-OFL.txt", "Outfit.woff2"]
+    for name in names:
+        if name.endswith("OFL.txt"):
+            assert "SIL OPEN FONT LICENSE Version 1.1" in (web / "fonts" / name).read_text(encoding="utf-8")
+    faces = (web / "typography.css").read_text(encoding="utf-8")
+    assert faces.count("@font-face") == faces.count("font-display:swap") == 3
+    # Families are named only in the shared tokens.
+    for sheet in ("page.css", "dashboard.css"):
+        css = (web / sheet).read_text(encoding="utf-8")
+        assert not re.search(r"@font-face|IBM Plex|Segoe|Menlo|Consolas|system-ui|Roboto|[^-]monospace", css)
+
+
+def test_reports_embed_their_fonts_and_need_no_network():
+    from patchtriage.report.evidence import render_html as evidence
+    from patchtriage.report.fleet import render_fleet_html
+    from patchtriage.report.html import render_html
+
+    empty = dict(at="2026-01-01T00:00:00", rows=[], excluded=[], profile="", changes={})
+    for page in (render_html([], []), render_fleet_html({}), evidence(empty)):
+        assert page.count("data:font/woff2;base64,") == 3
+        assert "/fonts/" not in page and "@import" not in page
+        assert len(page) < 250_000
+    assert "font-src data:" in evidence(empty)
+
+
 def test_public_import_request_carries_no_authorization(monkeypatch):
     import httpx
     import pytest as _pytest

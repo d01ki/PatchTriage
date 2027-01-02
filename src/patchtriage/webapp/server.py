@@ -98,7 +98,7 @@ _AI_RUN_STARTS: list[float] = []   # guarded by _JOB_LOCK
 _IMPORTS: dict[str, dict] = {}
 _ACTIVE_STATES = frozenset({"queued", "running"})
 
-# Local Inter and IBM Plex font files are distributed with their OFL licenses.
+# Outfit, Inter and JetBrains Mono are bundled with their OFL licenses.
 _FONT_NAME = re.compile(r"[A-Za-z0-9-]+\.woff2")
 
 
@@ -682,6 +682,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; connect-src 'self'; img-src 'self' data:; "
+            # Reports carry their fonts, so that a saved file needs no network.
+            "font-src 'self' data:; "
             f"style-src 'self' 'unsafe-inline'; script-src {scripts}; "
             "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
             "form-action 'self'",

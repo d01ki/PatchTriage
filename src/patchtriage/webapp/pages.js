@@ -164,7 +164,7 @@ function why(parent,row){
   if(row.due)el(dd,'small','Review due '+day(row.due)+(row.overdue?', overdue':'')+'.')
  }
  for(const m of row.metrics||[]){
-  el(list,'dt',m.key==='cwe'?'CWE used':'CVSS used');const dd=el(list,'dd');el(dd,'strong',m.used||'None');el(dd,'span','From '+m.source)
+  el(list,'dt',m.key==='cwe'?'CWE used':'CVSS used');const dd=el(list,'dd');el(dd,'strong',m.used||'None',m.used?'identifier':null);el(dd,'span','From '+m.source)
   if(m.differs)el(dd,'small','NVD now publishes: '+(m.published||'nothing'))
  }
  if(row.withdrawn)el(box,'p','CISA removed this CVE from the KEV catalog. The earlier Active assessment and its inputs stay in force, so Automatable cannot be edited. Reachability can still be recorded.','notice')
@@ -432,7 +432,7 @@ function agentActivity(data){
  for(const i of data.activity){
   const d=el(box,'details',null,'log'),head=el(d,'summary'),last=i.steps[i.steps.length-1]
   head.id='log-'+i.id;d.open=openLogs.has(i.id);d.ontoggle=()=>d.open?openLogs.add(i.id):openLogs.delete(i.id)
-  el(head,'strong',i.cve);el(head,'span',i.target||'Product research');badge(head,...state(last));el(head,'span',stamp(i.at),'quiet')
+  el(head,'strong',i.cve,'cve');el(head,'span',i.target||'Product research');badge(head,...state(last));el(head,'span',stamp(i.at),'quiet')
   el(d,'p','Estimated cost '+cost(i.cost_usd,i.unknown),'quiet')
   for(const r of i.steps){
    const step=el(d,'section',null,'record'),title_=el(step,'h3',title(r.role)+' agent'),body=el(step,'div');badge(title_,...state(r))

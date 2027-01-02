@@ -264,6 +264,8 @@ def test_html_report_renders():
     findings = _triaged_findings()
     actions = build_plan(findings)
     html = render_html(findings, actions, evaluate(findings))
+    # Embedded font data is random text that can contain any word.
+    html = re.sub(r"data:font/woff2;base64,[A-Za-z0-9+/=]+", "", html)
     assert "<!doctype html>" in html
     assert "CVE-2023-4911" in html
     assert "Remediation plan" in html

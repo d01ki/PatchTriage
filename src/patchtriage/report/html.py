@@ -28,6 +28,7 @@ from ..presentation import (
 )
 from ..ssvc import ssvc_order_key
 from ..triage.audit import is_ai_flag
+from .fonts import font_css
 
 _PRI_COLOR = {"P1": "#DC2626", "P2": "#D97706", "P3": "#2563EB", "P4": "#6B7280"}
 
@@ -44,9 +45,9 @@ def _audit_badge(t: dict) -> str:
         return ""
     flags = [flag for flag in a.get("flags", []) if not is_ai_flag(flag)]
     if not flags:
-        return '<span title="verified against signals" style="color:#2563EB;font-weight:700">✓ </span>'
+        return '<span title="verified against signals" style="color:#2563EB;font-weight:500">✓ </span>'
     return (f'<span title="{_esc(", ".join(flags))}" '
-            f'style="color:#D97706;font-weight:700">⚑ </span>')
+            f'style="color:#D97706;font-weight:500">⚑ </span>')
 
 
 def _ai_explanation_cell(t: dict) -> str:
@@ -423,7 +424,7 @@ def render_html(findings: list[Finding], actions: list[Action],
           <td class="num">{i}</td>
           <td><span class="pri" style="background:{_PRI_COLOR[a.top_priority]}">{_esc(priority_definition(a.top_priority)['ssvc_outcome'])}</span></td>
           <td class="mono">{_esc(a.summary)} {kev_badge}
-              <div class="cves">{_esc(", ".join(a.cves[:6]))}{" …" if len(a.cves) > 6 else ""}</div></td>
+              <div class="cves cve">{_esc(", ".join(a.cves[:6]))}{" …" if len(a.cves) > 6 else ""}</div></td>
           <td class="num">{len(a.cves)}</td>
           <td class="num">{a.deadline_days}d</td>
           <td class="small">{_bod_action_cell(a)}</td>
@@ -453,7 +454,7 @@ def render_html(findings: list[Finding], actions: list[Action],
                 fixes += " …"
             advisory_rows += f"""
         <tr>
-          <td class="mono">{_esc(finding.vuln_id)}</td>
+          <td class="cve">{_esc(finding.vuln_id)}</td>
           <td class="mono">{advisory_link}</td>
           <td>{_esc(advisory.title)}</td>
           <td class="small">{_esc(products or '—')}</td>
@@ -507,7 +508,7 @@ def render_html(findings: list[Finding], actions: list[Action],
         finding_rows += f"""
         <tr>
           <td><span class="pri" style="background:{_PRI_COLOR.get(p, '#6B7280')}">{_esc(priority_definition(p)['ssvc_outcome'])}</span></td>
-          <td class="mono">{_esc(f.vuln_id)}</td>
+          <td class="cve">{_esc(f.vuln_id)}</td>
           <td class="mono">{_esc(f.package.name)} {_esc(f.package.version)}{f' <span class="small">(inferred: {_esc(f.package.version_source)})</span>' if f.package.version_source else ''}</td>
           <td class="num">{e.nvd_cvss_score or f.cvss_score or "–"}</td>
           <td class="num">{f"{e.epss_score:.3f}" if e.epss_score is not None else "–"}</td>
@@ -598,76 +599,69 @@ def render_html(findings: list[Finding], actions: list[Action],
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_esc(title)}</title>
-<style>
+<style>{font_css()}
   :root {{
     --paper:#F5F6F8; --ink:#1B1F2A; --rule:#DDE1E8; --slate:#1E2430;
     --muted:#5A6472; --accent:#4F46E5;
   }}
   * {{ box-sizing:border-box; }}
   body {{ margin:0; background:var(--paper); color:var(--ink);
-         font:16px/1.58 "Segoe UI", "Helvetica Neue", Arial, sans-serif; }}
-  .mono, td.mono {{ font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-                    font-size:13px; }}
+         font:var(--type-body); line-height:1.58; }}
+  .mono, td.mono {{ font:var(--type-code); }}
+  .cve {{ font:var(--type-cve); letter-spacing:var(--track-cve); }}
+  td.cve {{ white-space:nowrap; }}
   header {{ background:var(--slate); color:#EEF1F6; padding:28px 40px 22px; }}
-  header h1 {{ margin:0; font-size:26px; letter-spacing:.5px; font-weight:600; }}
-  header .meta {{ color:#9AA4B2; font-size:13px; margin-top:4px;
-                  font-family:ui-monospace, Menlo, monospace; }}
+  header h1 {{ margin:0; font:var(--type-page); letter-spacing:var(--track-page); }}
+  header .meta {{ color:#9AA4B2; font-size:13px; margin-top:4px; }}
   .spinewrap {{ padding:0 40px; background:var(--slate); padding-bottom:26px; }}
   .spine {{ display:flex; height:14px; border-radius:3px; overflow:hidden;
             outline:1px solid rgba(255,255,255,.25); }}
   .seg {{ height:100%; }}
-  .legend {{ color:#9AA4B2; font-size:12px; margin-top:6px;
-             font-family:ui-monospace, Menlo, monospace; }}
+  .legend {{ color:#9AA4B2; font-size:12px; margin-top:6px; }}
   main {{ max-width:1180px; margin:0 auto; padding:30px 40px 60px; }}
   .cards {{ display:flex; gap:14px; flex-wrap:wrap; margin-bottom:8px; }}
   .card {{ background:#fff; border:1px solid var(--rule); border-radius:6px;
            padding:14px 20px; min-width:150px; }}
-  .card .v {{ font-size:30px; font-weight:650;
-              font-family:ui-monospace, Menlo, monospace; }}
-  .card .l {{ font-size:12px; color:var(--muted); text-transform:uppercase;
-              letter-spacing:.08em; }}
+  .card .v {{ font:var(--type-kpi); letter-spacing:var(--track-kpi); }}
+  .card .l {{ font:var(--type-description); color:var(--muted); }}
   .priorityguide {{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px;
                     margin:16px 0 8px; }}
   .guideitem {{ background:#fff; border:1px solid var(--rule); border-radius:6px;
                 padding:11px; display:grid; grid-template-columns:auto 1fr; gap:9px;
                 align-items:start; }}
   .guideitem b {{ display:block; font-size:12px; }}
-  .guideitem small {{ display:block; color:var(--muted); font-size:10.5px;
-                      line-height:1.35; margin-top:2px; }}
-  h2 {{ font-size:17px; margin:38px 0 6px; letter-spacing:.02em; }}
-  .lede {{ color:var(--muted); font-size:13.5px; margin:0 0 14px; max-width:72ch; }}
+  .guideitem small {{ display:block; color:var(--muted); font-size:12px;
+                      line-height:1.4; margin-top:2px; }}
+  h2 {{ margin:38px 0 6px; }}
+  .lede {{ color:var(--muted); font:var(--type-description); margin:0 0 14px; max-width:72ch; }}
   table {{ width:100%; border-collapse:collapse; background:#fff;
            border:1px solid var(--rule); border-radius:6px; overflow:hidden; }}
-  th {{ text-align:left; font-size:11.5px; text-transform:uppercase;
-        letter-spacing:.07em; color:var(--muted); font-weight:600;
+  th {{ text-align:left; font:var(--type-table-head); color:var(--muted);
         padding:9px 12px; border-bottom:2px solid var(--rule);
         background:#EEF0F4; }}
   td {{ padding:9px 12px; border-bottom:1px solid var(--rule);
         vertical-align:top; }}
   tr:last-child td {{ border-bottom:none; }}
-  td.num {{ font-family:ui-monospace, Menlo, monospace; font-size:13px;
-            white-space:nowrap; }}
-  td.num.win {{ font-weight:700; color:#1D4ED8; }}
-  .pri {{ color:#fff; font-family:ui-monospace, Menlo, monospace; font-size:12px;
-          font-weight:700; padding:2px 8px; border-radius:3px; display:inline-block; }}
-  .prilabel {{ display:block; margin-top:3px; color:var(--muted); font-size:10px;
-               font-weight:650; white-space:nowrap; }}
-  .kev {{ background:#DC2626; color:#fff; font-size:11px; font-weight:700;
+  td.num {{ white-space:nowrap; }}
+  td.num.win {{ font-weight:500; color:#1D4ED8; }}
+  .pri {{ color:#fff; font:var(--type-badge); white-space:nowrap;
+          padding:2px 8px; border-radius:3px; display:inline-block; }}
+  .prilabel {{ display:block; margin-top:3px; color:var(--muted); font:var(--type-badge); white-space:nowrap; }}
+  .kev {{ background:#DC2626; color:#fff; font:var(--type-badge);
           padding:1px 6px; border-radius:3px; margin-left:6px; }}
-  .cves {{ color:var(--muted); font-size:12px; margin-top:3px; }}
+  .cves {{ color:var(--muted); margin-top:3px; }}
   .small {{ font-size:12px; color:var(--muted); }}
   .warnings {{ background:#FFF7ED; border:1px solid #FED7AA; color:#9A3412;
                border-radius:6px; padding:12px 30px; }}
   .coveragewarn {{ border-left:4px solid #D97706; background:#FFFBEB; }}
   .basis {{ max-width:84ch; background:#EEF0FF; border-left:4px solid var(--accent);
-            color:#293277; border-radius:4px; padding:10px 13px; font-weight:650; }}
+            color:#293277; border-radius:4px; padding:10px 13px; font-weight:500; }}
   .whyflow {{ display:grid; grid-template-columns:repeat(4,1fr) 1.35fr;
               gap:7px; align-items:stretch; }}
   .whynode {{ background:#fff; border:1px solid var(--rule); border-radius:5px;
               padding:13px 14px; }}
-  .whynode span {{ display:block; color:var(--muted); font-size:10px;
-                   text-transform:uppercase; letter-spacing:.08em; }}
-  .whynode b {{ display:block; margin:5px 0 2px; font-size:13px; }}
+  .whynode span {{ display:block; color:var(--muted); font-size:12px; }}
+  .whynode b {{ display:block; margin:5px 0 2px; font-size:14px; }}
   .whynode small {{ color:var(--muted); }}
   .whyop {{ display:flex; align-items:center; justify-content:center; color:#8992A1; }}
   .decisionnode {{ background:#EEF0FF; border-color:#BFC5FF; }}
@@ -678,8 +672,8 @@ def render_html(findings: list[Finding], actions: list[Action],
   .scorenote b {{ color:var(--ink); }}
   .signals {{ display:grid; grid-template-columns:repeat(4,1fr); gap:7px; margin-top:7px; }}
   .signal {{ background:#fff; border:1px solid var(--rule); border-radius:5px; padding:9px; }}
-  .signal span {{ display:block; color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.06em; }}
-  .signal b {{ display:block; margin-top:3px; font:700 13px ui-monospace,monospace; }}
+  .signal span {{ display:block; color:var(--muted); font-size:12px; }}
+  .signal b {{ display:block; margin-top:3px; font-size:14px; }}
   .emptyreport {{ background:#fff; border:1px solid var(--rule); border-radius:6px; padding:4px 18px 18px; }}
   .emptyreport p {{ color:var(--muted); max-width:76ch; }}
   .evidence {{ list-style:none; padding:0; margin:10px 0 0; display:grid;
@@ -688,19 +682,19 @@ def render_html(findings: list[Finding], actions: list[Action],
                   padding:9px; display:grid; grid-template-columns:18px 1fr; gap:6px; }}
   .checkicon {{ width:17px; height:17px; border-radius:50%; display:flex;
                 align-items:center; justify-content:center; background:#E5E7EB;
-                color:#5A6472; font:bold 10px ui-monospace,monospace; }}
+                color:#5A6472; font:500 11px var(--font-body); }}
   .checkicon.confirmed {{ background:#DCFCE7; color:#166534; }}
   .checkicon.attention {{ background:#FEF3C7; color:#92400E; }}
-  .evidence b {{ display:block; font-size:10.5px; }}
-  .evidence small {{ display:block; color:var(--muted); font-size:9.5px;
-                     line-height:1.35; margin-top:2px; }}
+  .evidence b {{ display:block; font-size:13px; }}
+  .evidence small {{ display:block; color:var(--muted); font-size:12px;
+                     line-height:1.4; margin-top:2px; }}
   .outcomecards {{ display:grid; grid-template-columns:repeat(3,1fr); gap:9px;
                    margin:12px 0 20px; }}
   .outcard {{ background:#fff; border:1px solid var(--rule); border-radius:6px;
               padding:14px; }}
-  .outcard b {{ display:block; color:#1D4ED8; font:700 25px ui-monospace,monospace; }}
-  .outcard span {{ display:block; font-weight:700; font-size:11.5px; }}
-  .outcard small {{ color:var(--muted); font-size:10.5px; }}
+  .outcard b {{ display:block; color:#1D4ED8; font:500 26px/1.3 var(--font-body); letter-spacing:var(--track-kpi); }}
+  .outcard span {{ display:block; font:var(--type-card); letter-spacing:var(--track-card); }}
+  .outcard small {{ color:var(--muted); font-size:12px; }}
   footer {{ text-align:center; color:var(--muted); font-size:12px; padding:20px; }}
   @media (max-width:900px) {{ .whyflow {{ grid-template-columns:1fr; }} .whyop {{ transform:rotate(90deg); }} .priorityguide,.evidence {{ grid-template-columns:1fr 1fr; }} }}
   @media (max-width:760px) {{ main, header, .spinewrap {{ padding-left:16px; padding-right:16px; }} }}

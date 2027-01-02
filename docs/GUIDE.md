@@ -781,6 +781,19 @@ patchtriage verify --repeats 25 --output verification_report.json
 ```
 
 
+### Fonts
+
+The console, the hosted page and the HTML reports use three bundled fonts:
+Outfit for the logo and headings, Inter for text, tables and numbers, and
+JetBrains Mono for CVE IDs and code. Nothing is loaded from a font service.
+HTML reports embed the fonts, which adds about 135 KB to each file, so a saved
+report looks the same offline. Japanese text uses a font installed on your computer.
+
+Every family, size, weight and tracking value is a token in
+`src/patchtriage/webapp/typography.css`. `scripts/build_fonts.py` rebuilds the
+WOFF2 files from the Google Fonts sources. Each font is under the SIL Open Font
+License; the license texts are next to the files.
+
 ## Local continuous monitoring
 
 Start with `docker compose up -d --build gui` on the loopback interface. Use the same browser profile and host for each visit. No login. Keep the dashboard private. The public deployment mode does not mount monitor routes. The Compose GUI port is bound to 127.0.0.1. For an offline demonstration use the CLI demo or disable the monitor and use the bundled demo.
