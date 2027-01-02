@@ -1290,8 +1290,9 @@ def backup(folder: Path = typer.Argument(..., help="A new folder for the copy"))
 
     from . import config, monitor
 
-    root = config.config_dir().resolve()
-    target = folder.resolve()
+    # Windows: both need the same long-path form, or the comparison below fails.
+    root = config.filesystem_path(config.config_dir().resolve())
+    target = config.filesystem_path(folder.resolve())
     if target.exists() or target.is_relative_to(root):
         console.print("[red]Choose a folder that does not exist yet, outside the data folder.[/red]")
         raise typer.Exit(code=1)
@@ -1307,7 +1308,7 @@ def backup(folder: Path = typer.Argument(..., help="A new folder for the copy"))
         else:
             shutil.copyfile(path, copy)
             copy.chmod(0o600)
-    console.print(f"Backup of {len(_workspaces(target))} workspaces: [bold]{escape(str(target))}[/bold]")
+    console.print(f"Backup of {len(_workspaces(target))} workspaces: [bold]{escape(str(folder.resolve()))}[/bold]")
     console.print("To restore, stop PatchTriage and copy its content back into the data folder.")
 
 
