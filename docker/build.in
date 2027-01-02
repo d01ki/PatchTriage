@@ -1,2 +1,0 @@
-# Builds the PatchTriage package in the image. Not part of the final image.
-setuptools>=68

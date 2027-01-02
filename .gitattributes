@@ -1,3 +1,0 @@
-# Shell scripts run inside Linux containers; keep them LF even when Git
-# for Windows converts line endings (core.autocrlf=true).
-*.sh text eol=lf
