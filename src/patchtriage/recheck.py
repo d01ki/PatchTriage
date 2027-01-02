@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from . import watch
 from .dedup import dedup
 from .models import normalize_ecosystem
-from .monitor import UTC, db
+from .monitor import UTC, add_column, db
 
 INTERVAL = timedelta(days=1)
 RETRY = timedelta(hours=1)
@@ -30,8 +30,7 @@ def setup(path):
         c.execute("CREATE TABLE IF NOT EXISTS rechecks(target TEXT PRIMARY KEY,revision INTEGER,"
                   "state TEXT,attempt TEXT,success TEXT,next TEXT,found INTEGER,unchecked INTEGER,"
                   "failures INTEGER,checked INTEGER)")
-        if "checked" not in {r[1] for r in c.execute("PRAGMA table_info(rechecks)")}:
-            c.execute("ALTER TABLE rechecks ADD COLUMN checked INTEGER")
+        add_column(c, "rechecks", "checked INTEGER")
 
 
 def interrupted(path):
