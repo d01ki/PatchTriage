@@ -160,13 +160,14 @@ def test_agent_answers(tmp_path, monkeypatch, name, note, status, conflict):
     model.complete.return_value = {"notes": [dict(
         dict(confidence="medium", assumptions="", missing="", evidence_ids=["e1"]), **note)]}
     path = tmp_path / "w.db"
-    notes = research.propose(path, "CVE-2026-1000", RECORD, "secret-host", model)
+    notes, _ = research.attempt(path, "CVE-2026-1000", RECORD, "secret-host", model, ("f", "1"))
+    shown = research.suggestions(path, "CVE-2026-1000", RECORD, [("f", "1", "secret-host")])
     assert research.activity(path)[0]["status"] == status
     if status == "ok":
         assert notes[0]["conflict"].startswith(conflict) and bool(conflict) == bool(notes[0]["conflict"])
-        assert research.suggestions(path, "CVE-2026-1000")[0]["value"] == note["value"]
+        assert shown[0]["value"] == note["value"] and shown[0]["current"]
     else:
-        assert notes == [] == research.suggestions(path, "CVE-2026-1000")
+        assert notes == [] == shown
     assert "secret-host" not in model.complete.call_args.kwargs["payload"]
     assert policy.prompt() in model.complete.call_args.kwargs["system_prompt"]
 
@@ -198,7 +199,7 @@ def test_automatic_agent_picks_the_most_urgent_and_never_decides(tmp_path, monke
     watch.capture(local, feed, target, [finding(""), second])
     before = review.project(local, watch.timeline(local, [target]))
 
-    def answer(path, key, *_):
+    def answer(path, key, *_, **__):
         return ([{}], "ok") if key == "CVE-2026-2000" else ([], "ValueError")
     monkeypatch.setattr(research, "investigate", answer)
     failures = {}
@@ -206,7 +207,7 @@ def test_automatic_agent_picks_the_most_urgent_and_never_decides(tmp_path, monke
     assert continuous.assist(feed, local, [target], failures) == "CVE-2026-2000" and not failures
     with monitor.db(local) as c:
         c.execute("DELETE FROM processed")
-    monkeypatch.setattr(research, "investigate", lambda *_: ([], "budget"))
+    monkeypatch.setattr(research, "investigate", lambda *_, **__: ([], "budget"))
     monkeypatch.setattr(research, "remaining", Mock(side_effect=[1, 0]))
     assert continuous.assist(feed, local, [target], failures) is None and not failures
     monkeypatch.setattr(research, "remaining", lambda _: 5)
@@ -317,7 +318,7 @@ def test_a_failed_lookup_does_not_block_the_queue(tmp_path, monkeypatch):
     lookup = Mock(side_effect=TimeoutError)
     monkeypatch.setattr(research, "with_nvd", lookup)
     monkeypatch.setattr(research, "remaining", lambda _: 5)
-    monkeypatch.setattr(research, "investigate", lambda path, cve, *_: ([{"field": "x"}], "ok"))
+    monkeypatch.setattr(research, "investigate", lambda path, cve, *_, **__: ([{"field": "x"}], "ok"))
     with monitor.db(tmp_path / "w.db") as c:
         c.execute("CREATE TABLE processed(id TEXT PRIMARY KEY, at TEXT)")
     monkeypatch.setattr(continuous, "waiting", lambda *_: rows)

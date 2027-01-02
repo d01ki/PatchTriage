@@ -830,6 +830,11 @@ the requests left today and the reason whenever a request gave no result.
 Findings with a checked suggestion carry an **AI note** mark in Triage.
 
 - An older CVE outside the synchronized window is read from NVD by its ID.
+- An assessment belongs to one asset. Another asset with the same CVE shows its own
+  suggestions, or none. Product notes come from public records and apply to all.
+- A suggestion can be used only while the records, the asset, the provider and the
+  model are the ones it was made with. Otherwise it moves to **Earlier
+  suggestions** with its date. An NVD record that was looked up counts for 7 days.
 - A rejected key, a rate limit or an outage pauses automatic research for 5
   minutes, doubling up to 6 hours. The findings stay in the queue. A restart ends
   the pause, so a corrected key works at once.
@@ -839,7 +844,7 @@ Findings with a checked suggestion carry an **AI note** mark in Triage.
 - Small local models work, but many of their notes are rejected or of little use.
   Expect about a minute per finding without a GPU.
 
-Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. **Use in review** copies a suggestion into the review form, and only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
+Monitor agents send a CVE, selected public record fields, hashes, checked notes about them, and optionally one exposure category. They never receive raw targets. Each suggestion must quote its cited record word for word; others are dropped. A suggested SSVC input needs a quote of at least three words. One that contradicts the published CVSS metrics is flagged and cannot be adopted with one click. A matching quote shows where a text comes from, not that it supports the value. A quoted sentence with a negation or a condition is marked, and you decide. **Use in review** selects the value and records which suggestion you started from. It never writes your evidence, and a quote alone is not accepted as evidence. Only your confirmation changes an SSVC input. With automatic research on, the most urgent finding with unconfirmed inputs is researched first. The original CLI / GUI explanation backend is a separate feature. Keep the original backend on rules if you only want monitor suggestions. Disable both X and agents to avoid their paid APIs.
 
 Storage is under the existing private config directory (Compose config volume). The shared intelligence.sqlite3 stores public records. Per-browser sessions contain targets/decisions.sqlite3. Session cleanup removes private decisions and activity. Back up the **entire** config directory with the service stopped, including any SQLite sidecars and existing credentials. Restore to an empty private directory with the service stopped. Restoring access to a browser workspace requires its original unexpired session cookie. For single-database consistent snapshots use patchtriage.monitor.backup with two pathlib.Path instances and a new destination. Never commit these files.
 

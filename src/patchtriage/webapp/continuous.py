@@ -105,7 +105,7 @@ def advance(path,local,assets,failures):
             if skipped==3:  # NVD limits requests; the next pass continues
                 return dict(result,cve=None)
             continue
-        notes, status = research.investigate(local,row["cve"],records,row["exposure"])
+        notes, status = research.investigate(local,row["cve"],records,row["exposure"],finding=(row["id"],row["at"]))
         ok, mark = bool(notes), (row["id"],row["at"])
         result = dict(cve=row["cve"],id=row["id"],status=status)
         if status in ("off","budget","not_configured"):
@@ -229,6 +229,14 @@ def allowed(handler):
             and urlsplit("//"+handler.headers.get("Host","")).hostname in LOOPBACK)
 
 
+def evidence_refs(local,rows):
+    """Evidence IDs of each CVE: collected records plus recent NVD lookups."""
+    refs = monitor.refs(feed(),(r["cve"] for r in rows))
+    for key,found in research.lookup_refs(local).items():
+        refs.setdefault(key,{}).setdefault("nvd",found)
+    return refs
+
+
 def state(workspace,url):
     params = parse_qs(urlsplit(url).query)
     if params.get("agents") == ["1"]:
@@ -248,9 +256,10 @@ def state(workspace,url):
     rows = review.project(local,watch.timeline(local,assets))
     agents = None
     if os.getenv("PATCHTRIAGE_AGENTS")=="1":
-        ready = research.suggested(local)
-        for row in rows:
-            row["suggested"] = row["latest"] and bool(row["missing"]) and not row["evidence"] and row["cve"] in ready
+        open_ = [r for r in rows if r["latest"] and r["missing"] and not r["evidence"]]
+        ready = research.suggested(local,open_,evidence_refs(local,open_))
+        for row in open_:
+            row["suggested"] = row["id"] in ready
         queue = waiting(local,rows)
         agents = dict(live(local),waiting=len(queue),
                       queue=[{k:r[k] for k in ("id","cve","target","package","decision")} for r in queue[:5]])
@@ -284,9 +293,11 @@ def vulnerability(workspace,url):
     agents = os.getenv("PATCHTRIAGE_AGENTS")=="1"
     if agents:
         feeds_ = research.known(local,key,feeds_)
-    return dict(cve=key,feeds=feeds_,decisions=review.project(local,rows,detail=True),
+    decisions = review.project(local,rows,detail=True)
+    return dict(cve=key,feeds=feeds_,decisions=decisions,
                 knowledge=research.product_notes(local,feeds_) if agents else [],
-                notes=research.suggestions(local,key) if agents else [],
+                notes=research.suggestions(local,key,feeds_,[(r["id"],r["at"],r["exposure"]) for r in decisions
+                                                            if r["latest"]]) if agents else [],
                 settings=dict(agents=agents))
 
 
@@ -311,6 +322,25 @@ def check_connection(source):
     raise ValueError("unsupported connection test")
 
 
+def finding(local,assets,ident):
+    """The current version of one finding, or None."""
+    rows = review.project(local,watch.timeline(local,assets))
+    return next((r for r in rows if r["latest"] and r["id"]==ident),None)
+
+
+def adopted(local,assets,body):
+    """The suggestions a review started from, read from the database and not from the browser."""
+    chosen = body.get("adopted") or []
+    if not chosen:
+        return []
+    row = finding(local,assets,body["id"])
+    if not row or row["at"]!=body["at"] or not isinstance(chosen,list) or len(chosen)>2:
+        raise ValueError("reload the latest finding")
+    records = research.known(local,row["cve"],monitor.read(feed(),row["cve"]))
+    return [research.adopt(local,row["cve"],records,(row["id"],row["at"],row["exposure"]),n["run"],n["index"])
+            for n in chosen]
+
+
 def update(workspace,body):
     if body.get("action")=="check":
         return check_connection(body.get("source"))
@@ -327,7 +357,8 @@ def update(workspace,body):
     if body.get("action")=="review":
         valid = {(t["id"],t.get("input_revision",0)) for t in assets}
         review.confirm(local,feed(),body["id"],body["at"],body["reach"],body["evidence"],valid,
-                       "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"))
+                       "automatable" if body.get("auto") else "",body.get("auto",""),body.get("code_path","unknown"),
+                       adopted(local,assets,body))
         return {"ok":True}
     if body.get("action")!="research" or os.getenv("PATCHTRIAGE_AGENTS")!="1":
         raise ValueError("disabled")
@@ -341,14 +372,17 @@ def update(workspace,body):
     key = body["cve"]
     if not isinstance(key,str) or not monitor.CVE.fullmatch(key):
         raise ValueError("unknown CVE")
-    context = None
-    if body.get("id"):
-        rows = review.project(local,watch.timeline(local,assets))
-        context = next(r["exposure"] for r in rows if r["latest"] and
-                       r["id"]==body["id"] and r["cve"]==key)
+    row = finding(local,assets,body["id"]) if body.get("id") else None
+    if body.get("id") and (not row or row["cve"]!=key):
+        return {"notes":[],"status":"changed"}
     records = public_records(feed(),local,key)
     if records is None:
         return {"notes":[],"status":"lookup_failed"}
-    notes, status = (research.attempt(local,key,records) if context is None
-                     else research.investigate(local,key,records,context))
+    if row is None:
+        notes, status = research.attempt(local,key,records)
+        return {"notes":notes,"status":status}
+    notes, status = research.investigate(local,key,records,row["exposure"],finding=(row["id"],row["at"]))
+    after = finding(local,targets.load_targets(workspace),row["id"])
+    if not after or (after["at"],after["exposure"])!=(row["at"],row["exposure"]):
+        return {"notes":[],"status":"changed"}  # the answer describes an asset as it was before
     return {"notes":notes,"status":status}

@@ -5,6 +5,7 @@ from datetime import datetime
 from . import policy
 from .models import Finding
 from .monitor import UTC, db, dump
+from .research import _plain
 from .ssvc import assess
 from .watch import refresh, setup
 
@@ -19,9 +20,20 @@ def prepare(path):
 
         if "code_path" not in {r[1] for r in c.execute("PRAGMA table_info(reviews)")}:
             c.execute("ALTER TABLE reviews ADD COLUMN code_path TEXT DEFAULT 'unknown'")
+        # The suggestion an analyst started from, apart from the analyst's own evidence.
+        c.execute("""CREATE TABLE IF NOT EXISTS adoptions(
+          review INTEGER, run INTEGER, note INTEGER, body TEXT, PRIMARY KEY(review,run,note))""")
 
 
-def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", value="", code_path="unknown"):
+def only_quotes(evidence, notes):
+    """Whether the evidence is nothing but text of the adopted suggestion."""
+    text = _plain(evidence).strip("\"'“”‘’.,;:!? ")
+    return any(not text or text in _plain(n[k]) for n in notes for k in ("quote","value"))
+
+
+def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", value="", code_path="unknown",
+            adopted=()):
+    """Record what an analyst found out. ``adopted`` are notes from ``research.adopt``."""
     if code_path not in {"unknown","called","not_called"}:
         raise ValueError("invalid call path")
     if disposition not in {"unknown","possible","reachable","unreachable"}:
@@ -30,6 +42,11 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
         raise ValueError("record the environment evidence")
     if field not in ("","automatable") or (field and value not in ("yes","no")):
         raise ValueError("edit asset exposure in Assets")
+    for note in adopted:
+        if (note["field"],note["value"]) not in {("automatable",value),("reachability",disposition)}:
+            raise ValueError("the suggestion differs from the review")
+    if adopted and only_quotes(evidence,adopted):
+        raise ValueError("a quote alone is not environment evidence")
     prepare(path)
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
@@ -43,8 +60,11 @@ def confirm(path, feed, ident, last_at, disposition, evidence, valid, field="", 
             raw["ssvc_inputs"][field] = value
             c.execute("UPDATE watched SET raw=? WHERE id=?",(dump(raw),ident))
             refresh(c,feed,"id=?",(ident,))
-        c.execute("INSERT INTO reviews VALUES(NULL,?,?,?,?,?,?,?,?)",
-                  (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at,code_path))
+        seq = c.execute("INSERT INTO reviews VALUES(NULL,?,?,?,?,?,?,?,?)",
+                        (ident,datetime.now(UTC).isoformat(),disposition,evidence.strip(),field,value,last_at,
+                         code_path)).lastrowid
+        for note in adopted:
+            c.execute("INSERT INTO adoptions VALUES(?,?,?,?)",(seq,note["run"],note["index"],dump(note)))
 
 
 def outcomes(inputs):
@@ -61,6 +81,12 @@ def project(path, rows, detail=False):
     prepare(path)
     with db(path) as c:
         notes = {r["id"]:dict(r) for r in c.execute("SELECT * FROM reviews ORDER BY seq")}
+        past, adopted = {}, {}
+        if detail:
+            for r in c.execute("SELECT * FROM adoptions ORDER BY rowid"):
+                adopted.setdefault(r["review"],[]).append(dict(json.loads(r["body"]),run=r["run"],note=r["note"]))
+            for r in c.execute("SELECT * FROM reviews ORDER BY seq DESC"):
+                past.setdefault(r["id"],[]).append(dict(r,adopted=adopted.get(r["seq"],[])))
         discovered = dict(c.execute("SELECT id,at FROM discovered").fetchall())
     result = []
     seen = set()
@@ -72,7 +98,7 @@ def project(path, rows, detail=False):
         current = latest and note.get("at","")>=row["at"]
         reach = note["disposition"] if current else "unknown"
         result.append(dict(id=row["id"],target_id=row["target_id"],target=row["target"],cve=row["cve"],at=row["at"],
-            discovered=discovered.get(row["id"],""),
+            discovered=discovered.get(row["id"],""),review_seq=note.get("seq",0),
             package=row["inputs"]["package"]["name"], version=row["inputs"]["package"]["version"],
             kev=bool(a["supplemental"]["kev"]),
             poc=bool(row["inputs"]["enrichment"].get("exploit_references")
@@ -86,6 +112,7 @@ def project(path, rows, detail=False):
             missing=a["needs_confirmation"],refs=row["evidence"],
             policy=policy.evaluate(Finding.model_validate(row["inputs"]),a) if latest else None))
         if detail:
+            result[-1]["reviews"] = past.get(row["id"],[]) if latest else []
             result[-1]["points"] = [
                 dict(key=key, label=a[key]["label"], source=a[key]["source"],
                      confidence=a[key]["confidence"], evidence=a[key]["evidence"],

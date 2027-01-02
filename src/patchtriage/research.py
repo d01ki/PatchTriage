@@ -17,7 +17,7 @@ from .pricing import estimate
 from . import monitor
 from .monitor import UTC, CVE, db, dump, digest
 
-PROMPT = "4"
+PROMPT = "5"
 ATTEMPTS = 2  # per input and UTC day, so one timeout does not block a finding
 STALLED = timedelta(minutes=15)  # longer than any provider timeout
 # The provider is at fault, not the finding: key, model, limit or connection.
@@ -25,6 +25,12 @@ OUTAGE = re.compile(r"HTTP (?:401|402|403|404|408|409|429|5\d\d)|ConnectError|Co
                     r"APIConnectionError")
 STOPPED = {"off","no_records","not_configured","running","budget"}  # nothing was sent
 _STARTED = datetime.now(UTC).isoformat()  # a restart may bring a corrected key
+LOOKUP_DAYS = 7
+SOURCES = ("kev","nvd","github","cve")  # the collected records that agents read
+
+
+def now():
+    return datetime.now(UTC)
 
 
 class Note(BaseModel):
@@ -44,18 +50,43 @@ def _plain(text):
     return " ".join(str(text).split()).casefold()
 
 
-def supported(note, sources):
-    """The quote must be in a cited record. This stops invented evidence."""
+def cited(note, sources):
+    """The named records that contain the quote, or for an alias also the other name.
+
+    Empty when a text is missing. This stops invented evidence. It does not
+    show that the quote supports the value: an analyst has to read it.
+    """
     quote = _plain(note.quote)
-    if note.field == "question" and not quote:
-        return True
     if note.field in VALUES and len(quote.split()) < 3:
-        return False  # a product name alone says nothing about an SSVC input
-    texts = [quote]
-    if note.field == "alias":  # another name has to be written there, not described
-        texts.append(_plain(note.value))
-    return all(len(t) >= 3 and any(t in _plain(v) for i in note.evidence_ids
-                                   for v in sources[i].values()) for t in texts)
+        return []  # a product name alone says nothing about an SSVC input
+    texts = [quote] + ([_plain(note.value)] if note.field == "alias" else [])
+    found = {t:[i for i in note.evidence_ids if any(t in _plain(v) for v in sources[i].values())] for t in texts}
+    if any(len(t) < 3 or not ids for t,ids in found.items()):
+        return []
+    return [i for i in note.evidence_ids if any(i in ids for ids in found.values())]
+
+
+# Words that can turn the meaning of a quote around.
+_LIMITS = re.compile(r"\b(?:no|not|non|never|none|neither|nor|without|cannot|unable|prevents?|unless|if|only|when|"
+                     r"requires?|unlikely|except)\b|n't\b",re.IGNORECASE)
+
+
+def caution(note, sources):
+    """A warning when the sentence around a quote is negated or has a condition."""
+    quote = _plain(note.quote)
+    for i in note.evidence_ids if quote else ():
+        for text in sources[i].values():
+            at = _plain(text).find(quote)
+            if at < 0:
+                continue
+            plain = _plain(text)
+            start = max(plain.rfind(stop,0,at)+2 if stop in plain[:at] else 0 for stop in (". ","; ","! ","? "))
+            end = re.search(r"[.;!?](?: |$)",plain[at+len(quote):])
+            sentence = plain[start:at+len(quote)+(end.start() if end else len(plain))]
+            word = _LIMITS.search(sentence)
+            if word:
+                return f'The quoted sentence contains "{word[0]}". Check that it supports this value.'
+    return ""
 
 
 FIELDS = {"intelligence":("product","placement","condition","impact","alias"),
@@ -98,15 +129,22 @@ def accept(raw, role, sources):
         if note.field=="question":
             if not note.value.rstrip().endswith("?"):
                 continue  # a claim in the place of a question
-            if not supported(note,sources):
+            if not set(note.evidence_ids) <= sources.keys():
+                continue
+            if note.quote.strip() and not cited(note,sources):
                 note.quote = ""  # a question needs no evidence, but must not show a false one
         if not note.evidence_ids:  # the quote itself shows where it comes from
             quote = _plain(note.quote)
             note.evidence_ids = [i for i,r in sources.items()
                                  if len(quote)>=3 and any(quote in _plain(v) for v in r.values())][:6]
-        if (note.field in FIELDS[role] and (note.evidence_ids or note.field=="question")
-                and set(note.evidence_ids)<=sources.keys() and note.value in VALUES.get(note.field,{note.value}) and supported(note,sources)):
-            kept.append(note)
+        if (note.field not in FIELDS[role] or not set(note.evidence_ids) <= sources.keys()
+                or note.value not in VALUES.get(note.field,{note.value})):
+            continue
+        if note.field != "question":
+            note.evidence_ids = cited(note,sources)  # only the records that say it
+            if not note.evidence_ids:
+                continue
+        kept.append(note)
     if not kept:
         raise ValueError("no note is supported by its evidence")
     return kept[:10]
@@ -117,13 +155,24 @@ def prepare(path):
         c.execute("""CREATE TABLE IF NOT EXISTS research(
           id INTEGER PRIMARY KEY, fingerprint TEXT, cve TEXT, role TEXT, model TEXT,
           provider TEXT, version TEXT, at TEXT, status TEXT, answer TEXT)""")
-
-
+        if "inputs" not in {r[1] for r in c.execute("PRAGMA table_info(research)")}:
+            # Without it an answer cannot be matched to an asset, so it is history only.
+            c.execute("ALTER TABLE research ADD COLUMN inputs TEXT")
+        # Which finding, in which version, used which request. Local only: a
+        # model never receives the finding. Steps of one investigation share ``inv``.
+        c.execute("""CREATE TABLE IF NOT EXISTS steps(
+          id INTEGER PRIMARY KEY, inv INTEGER, finding TEXT, version TEXT, cve TEXT, role TEXT,
+          run_id INTEGER, reused INTEGER, status TEXT, at TEXT)""")
+        c.execute("CREATE INDEX IF NOT EXISTS used ON steps(finding,version,role)")
+        c.execute("CREATE INDEX IF NOT EXISTS answered ON research(cve,role)")
         c.execute("CREATE TABLE IF NOT EXISTS agent_settings(key TEXT PRIMARY KEY, value TEXT)")
         c.execute("CREATE TABLE IF NOT EXISTS costs(run_id INTEGER PRIMARY KEY, cost_usd TEXT)")
         c.execute("""CREATE TABLE IF NOT EXISTS knowledge(
           vendor TEXT, product TEXT, scope TEXT, cve TEXT, evidence TEXT, placement TEXT,
           updated TEXT, PRIMARY KEY(vendor,product,scope,cve))""")
+        if "quote" not in {r[1] for r in c.execute("PRAGMA table_info(knowledge)")}:
+            c.execute("ALTER TABLE knowledge ADD COLUMN quote TEXT DEFAULT ''")
+        c.execute("CREATE TABLE IF NOT EXISTS lookups(cve TEXT PRIMARY KEY,at TEXT,body TEXT)")
 
 
 def product_notes(path, records):
@@ -132,22 +181,87 @@ def product_notes(path, records):
     if not item.get("vendor") or not item.get("product"):
         return []
     prepare(path)
-    with db(path) as c:
+    with db(path) as c:  # a row without its KEV quote comes from an older version
         return [dict(r) for r in c.execute("SELECT * FROM knowledge WHERE vendor=? AND product=? "
-                "AND updated>=? ORDER BY updated DESC LIMIT 5",
+                "AND updated>=? AND quote!='' ORDER BY updated DESC LIMIT 5",
                 (item["vendor"].casefold(),item["product"].casefold(),
-                 (datetime.now(UTC)-timedelta(days=30)).isoformat()))]
+                 (now()-timedelta(days=30)).isoformat()))]
 
 
-def suggestions(path, key):
-    """The newest valid answer of each role. Older prompt versions are not shown."""
+def _provider():
+    from .triage.providers import resolve_model, resolve_provider_name
+    try:
+        name = resolve_provider_name()
+        return name, resolve_model(name)
+    except (RuntimeError,ValueError):
+        return None
+
+
+def level(exposure):
+    return exposure if exposure in ("small","controlled","open") else "unknown"
+
+
+def inputs(role, refs, exposure=None):
+    """Identifies what a request depends on: provider, prompt, records and exposure.
+
+    ``refs`` are evidence IDs by source. Any change makes an answer outdated.
+    """
+    return digest([_provider(),PROMPT,role,sorted(v for k,v in refs.items() if k in SOURCES),
+                   None if role=="intelligence" else level(exposure)])
+
+
+def refs_of(records):
+    return {k:r["evidence_id"] for k,r in records.items() if k in SOURCES and not r.get("expired")}
+
+
+def _notes(row, finding, current):
+    return [dict(n,run=row["id"],index=i,role=row["role"],at=row["at"],model=row["model"],
+                 finding=finding,current=current) for i,n in enumerate(json.loads(row["answer"]))]
+
+
+def _latest(c, ident, version, expected):
+    """The answer that this version of a finding used, if nothing it depends on has changed."""
+    return c.execute("SELECT research.* FROM steps JOIN research ON research.id=steps.run_id "
+                     "WHERE finding=? AND steps.version=? AND steps.role='triage' AND steps.status='ok' "
+                     "AND inputs=? ORDER BY steps.id DESC LIMIT 1",(ident,version,expected)).fetchone()
+
+
+def suggestions(path, key, records, findings=()):
+    """Notes about one CVE. ``findings`` are (id, version, exposure) of its assets.
+
+    Product notes apply to every asset. Assessment notes carry the finding they
+    were made for. Anything older is returned as history, with its date.
+    """
     prepare(path)
+    refs, result, used = refs_of(records), [], set()
     with db(path) as c:
-        rows = c.execute("SELECT role,at,model,answer FROM research WHERE cve=? AND status='ok' "
-                         "AND version=? ORDER BY id",(key,PROMPT)).fetchall()
-    newest = {r["role"]:r for r in rows}
-    return [dict(n,role=r["role"],at=r["at"],model=r["model"])
-            for r in newest.values() for n in json.loads(r["answer"])]
+        shared = c.execute("SELECT * FROM research WHERE cve=? AND role='intelligence' AND status='ok' "
+                           "AND inputs=? ORDER BY id DESC LIMIT 1",(key,inputs("intelligence",refs))).fetchone()
+        picked = [(shared,"")] + [(_latest(c,i,v,inputs("triage",refs,e)),i) for i,v,e in findings]
+        for row, finding in picked:
+            if row:
+                used.add(row["id"])
+                result += _notes(row,finding,True)
+        for row in c.execute("SELECT * FROM research WHERE cve=? AND status='ok' ORDER BY id DESC LIMIT 20",(key,)):
+            if row["id"] in used:
+                continue
+            links = [r[0] for r in c.execute("SELECT DISTINCT finding FROM steps WHERE run_id=? AND finding!=''",(row["id"],))]
+            for finding in links if row["role"]=="triage" and links else [""]:
+                result += _notes(row,finding,False)
+    return result
+
+
+def adopt(path, key, records, finding, run, index):
+    """The note an analyst chose, if it belongs to this version of the finding."""
+    prepare(path)
+    ident, version, exposure = finding
+    with db(path) as c:
+        row = _latest(c,ident,version,inputs("triage",refs_of(records),exposure))
+    notes = _notes(row,ident,True) if row and row["id"]==run and row["cve"]==key else []
+    note = next((n for n in notes if n["index"]==index),None)
+    if not note or note["conflict"]:
+        raise ValueError("this suggestion is no longer current")
+    return note
 
 
 def budget():
@@ -160,7 +274,7 @@ def remaining(path):
     prepare(path)
     with db(path) as c:
         return budget() - c.execute("SELECT count(*) FROM research WHERE at>=?",
-                                    (datetime.now(UTC).isoformat()[:10],)).fetchone()[0]
+                                    (now().isoformat()[:10],)).fetchone()[0]
 
 
 def interrupted(path):
@@ -176,7 +290,7 @@ def running(path):
     with db(path) as c:
         return [dict(cve=r["cve"],step=r["role"],at=r["at"]) for r in c.execute(
             "SELECT cve,role,at FROM research WHERE status='running' AND at>=? ORDER BY id",
-            ((datetime.now(UTC)-STALLED).isoformat(),))]
+            ((now()-STALLED).isoformat(),))]
 
 
 def version(path):
@@ -223,7 +337,7 @@ def paused(path):
     if not errors:
         return ""
     until = datetime.fromisoformat(rows[0]["at"]) + timedelta(minutes=min(360,5*2**(errors-1)))
-    return until.isoformat() if until > datetime.now(UTC) else ""
+    return until.isoformat() if until > now() else ""
 
 
 def readiness():
@@ -236,29 +350,52 @@ def readiness():
     return "" if has_ai_configuration() else "The API key of the selected provider is not set."
 
 
-def suggested(path):
-    """CVEs with a checked answer of the triage agent."""
+def suggested(path, rows, refs):
+    """IDs of findings with a current answer of the triage agent.
+
+    ``refs`` maps a CVE to its evidence IDs. Reads once for all rows.
+    """
     prepare(path)
     with db(path) as c:
-        return {r[0] for r in c.execute("SELECT DISTINCT cve FROM research WHERE status='ok' "
-                                        "AND role='triage' AND version=?",(PROMPT,))}
+        answers = {(r["finding"],r["version"],r["inputs"]) for r in c.execute(
+            "SELECT finding,steps.version,inputs FROM steps JOIN research ON research.id=steps.run_id "
+            "WHERE steps.role='triage' AND steps.status='ok' AND finding!=''")}
+    known = {a[0] for a in answers}
+    return {r["id"] for r in rows if r["id"] in known and
+            (r["id"],r["at"],inputs("triage",refs.get(r["cve"],{}),r["exposure"])) in answers}
 
 
 def _lookup(path, key):
     prepare(path)
     with db(path) as c:
-        c.execute("CREATE TABLE IF NOT EXISTS lookups(cve TEXT PRIMARY KEY,at TEXT,body TEXT)")
         row = c.execute("SELECT at,body FROM lookups WHERE cve=?",(key,)).fetchone()
     return (datetime.fromisoformat(row["at"]),json.loads(row["body"])) if row else (None,None)
 
 
+def lookup_refs(path):
+    """Evidence IDs of the NVD records that were looked up and are not too old."""
+    prepare(path)
+    with db(path) as c:
+        return {r["cve"]:digest(json.loads(r["body"])) for r in c.execute(
+            "SELECT cve,body FROM lookups WHERE at>=? AND body!='null'",
+            ((now()-timedelta(days=LOOKUP_DAYS)).isoformat(),))}
+
+
 def _with(records, found):
-    return dict(records,nvd=dict(found,evidence_id=digest(found))) if found else records
+    body = {k:v for k,v in (found or {}).items() if k!="expired"}
+    return dict(records,nvd=dict(found,evidence_id=digest(body))) if found else records
 
 
 def known(path, key, records):
-    """Records including an earlier NVD lookup, so a page can show what notes cite."""
-    return records if "nvd" in records else _with(records,_lookup(path,key)[1])
+    """Records including an earlier NVD lookup, so a page can show what notes cite.
+
+    An old lookup is marked as expired. It is shown, but supports nothing.
+    """
+    if "nvd" in records:
+        return records
+    at, found = _lookup(path,key)
+    old = at is not None and now()-at > timedelta(days=LOOKUP_DAYS)
+    return _with(records,dict(found,expired=True) if old else found) if found else records
 
 
 def with_nvd(path, key, records):
@@ -270,22 +407,14 @@ def with_nvd(path, key, records):
     """
     if "nvd" in records or not CVE.fullmatch(key):
         return records
-    now = datetime.now(UTC)
     at, found = _lookup(path,key)
-    if at is None or now-at > timedelta(days=7 if found else 1):
+    if at is None or now()-at > timedelta(days=LOOKUP_DAYS if found else 1):
         token = os.getenv("NVD_API_KEY")
         data = monitor.nvd_page(monitor.get,0,headers={"apiKey":token} if token else {},params={"cveId":key})
         found = next((monitor.nvd_record(v["cve"]) for v in data["vulnerabilities"] if v["cve"]["id"]==key),None)
         with db(path) as c:
-            c.execute("INSERT OR REPLACE INTO lookups VALUES(?,?,?)",(key,now.isoformat(),dump(found)))
+            c.execute("INSERT OR REPLACE INTO lookups VALUES(?,?,?)",(key,now().isoformat(),dump(found)))
     return _with(records,found)
-
-
-def _handoff(path, key, sources):
-    """The newest intelligence notes whose evidence is still current."""
-    return [{k:n[k] for k in ("field","value","quote","evidence_ids","confidence")}
-            for n in suggestions(path,key)
-            if n["role"]=="intelligence" and set(n["evidence_ids"])<=sources.keys()]
 
 
 def activity(path):
@@ -300,16 +429,38 @@ def propose(path, key, records, context=None, provider=None):
     return attempt(path,key,records,context,provider)[0]
 
 
-def investigate(path, key, records, exposure, provider=None):
+def investigate(path, key, records, exposure, provider=None, finding=("","")):
     """Both agents in order. The second receives only checked notes of the first.
 
-    A rejected answer of the first agent leaves the second without notes. It
-    still has the public records. Any other failure would only repeat itself.
+    A rejected answer of the first agent leaves the second without notes, also
+    when an older answer exists. It still has the public records. Any other
+    failure would only repeat itself. ``finding`` is an ID and its version.
     """
-    notes, status = attempt(path,key,records,None,provider)
+    notes, status, inv = _step(path,key,records,None,provider,finding,(),None)
     if not notes and (OUTAGE.fullmatch(status) or status in STOPPED):
         return notes, status
-    return attempt(path,key,records,exposure,provider)
+    return _step(path,key,records,exposure,provider,finding,notes,inv)[:2]
+
+
+def attempt(path, key, records, context=None, provider=None, finding=("",""), notes=()):
+    """One agent request. Returns its checked notes and a status."""
+    return _step(path,key,records,context,provider,finding,notes,None)[:2]
+
+
+def _step(path, key, records, context, provider, finding, notes, inv):
+    """A request with its place in an investigation, also when an answer is reused."""
+    answer, status, run, reused = _request(path,key,records,context,provider,notes)
+    if status in ("off","no_records","not_configured","running"):
+        return answer, status, inv
+    role = "intelligence" if context is None else "triage"
+    with db(path) as c:
+        row = c.execute("INSERT INTO steps VALUES(NULL,?,?,?,?,?,?,?,?,?)",
+                        (inv,*finding,key,role,run,int(reused),status,now().isoformat())).lastrowid
+        if inv is None:
+            inv = row
+            c.execute("UPDATE steps SET inv=id WHERE id=?",(row,))
+    return [dict(n,run=run,index=i,finding=finding[0] if role=="triage" else "",current=True)
+            for i,n in enumerate(answer)], status, inv
 
 
 def _failure(exc):
@@ -317,50 +468,49 @@ def _failure(exc):
     return f"HTTP {code}" if type(code) is int else type(exc).__name__
 
 
-def attempt(path, key, records, context=None, provider=None):
-    """One agent request. Returns its checked notes and a status."""
-    from .triage.providers import make_provider, resolve_model, resolve_provider_name
+def _request(path, key, records, context, provider, notes):
+    from .triage.providers import make_provider
     if os.getenv("PATCHTRIAGE_AGENTS") != "1" or not CVE.fullmatch(key):
-        return [], "off"
+        return [], "off", None, False
     prepare(path)
     role = "intelligence" if context is None else "triage"
     sources = {r["evidence_id"]:{k:str(v)[:1500] for k,v in r.items()
                if k in ("product","vendor","title","description","added","alias","cvss","vector","cwes")}
-               for name,r in records.items() if name in ("kev","nvd","github","cve")}
+               for name,r in records.items() if name in SOURCES and not r.get("expired")}
     if not sources:
-        return [], "no_records"
+        return [], "no_records", None, False
     nvd = records.get("nvd",{})
     kind = policy.classify(nvd.get("vector",""),nvd.get("cwes",[]))
     metrics = {s["field"]:s for s in policy.suggestions(nvd.get("vector",""),kind["key"])}
     payload = dict(cve=key,public_records=sources,vulnerability_class=kind["label"])
     if context is not None:
-        payload["exposure"] = context if context in ("small","controlled","open") else "unknown"
-        payload["intelligence_notes"] = _handoff(path,key,sources)
-    try:
-        name = resolve_provider_name()
-        model = resolve_model(name)
-    except (RuntimeError,ValueError):
-        return [], "not_configured"
-    day = datetime.now(UTC).isoformat()
+        payload["exposure"] = level(context)
+        payload["intelligence_notes"] = [
+            {k:n[k] for k in ("field","value","quote","evidence_ids","confidence")} for n in notes]
+    chosen = _provider()
+    if not chosen:
+        return [], "not_configured", None, False
+    name, model = chosen
+    day = now().isoformat()
     fp = digest([name,model,PROMPT,role,payload])
     limit = budget()
     with db(path) as c:
         c.execute("BEGIN IMMEDIATE")
-        prior = c.execute("SELECT answer FROM research WHERE fingerprint=? AND status='ok' "
+        prior = c.execute("SELECT id,answer FROM research WHERE fingerprint=? AND status='ok' "
                           "ORDER BY id DESC LIMIT 1",(fp,)).fetchone()
         if prior:
-            return json.loads(prior[0]), "ok"
+            return json.loads(prior["answer"]), "ok", prior["id"], True
         failed = c.execute("SELECT status,at FROM research WHERE fingerprint=? AND at>=? "
                            "AND status!='ok'",(fp,day[:10])).fetchall()
-        recent = (datetime.now(UTC)-STALLED).isoformat()
+        recent = (now()-STALLED).isoformat()
         if any(r["status"]=="running" and r["at"]>=recent for r in failed):
-            return [], "running"
+            return [], "running", None, False
         if sum(not OUTAGE.fullmatch(r["status"]) for r in failed) >= ATTEMPTS:
-            return [], "repeated"
+            return [], "repeated", None, False
         if c.execute("SELECT count(*) FROM research WHERE at>=?",(day[:10],)).fetchone()[0] >= limit:
-            return [], "budget"
-        rid = c.execute("INSERT INTO research VALUES(NULL,?,?,?,?,?,?,?,'running','[]')",
-                        (fp,key,role,model,name,PROMPT,day)).lastrowid
+            return [], "budget", None, False
+        rid = c.execute("INSERT INTO research VALUES(NULL,?,?,?,?,?,?,?,'running','[]',?)",
+                        (fp,key,role,model,name,PROMPT,day,inputs(role,refs_of(records),context))).lastrowid
     answer = []
     client = None
     status = "rejected"
@@ -390,7 +540,7 @@ def attempt(path, key, records, context=None, provider=None):
             known = metrics.get(n.field)
             clash = known and known["value"]!=n.value
             answer.append(dict(n.model_dump(),conflict="Published metrics suggest "+known["value"]+". "
-                               +known["reason"] if clash else ""))
+                               +known["reason"] if clash else "",caution=caution(n,sources)))
         status = "ok"
     except Exception as exc:
         answer = []
@@ -402,7 +552,7 @@ def attempt(path, key, records, context=None, provider=None):
         for n in answer:
             if (n["field"]=="placement" and item.get("vendor") and item.get("product")
                     and item["evidence_id"] in n["evidence_ids"]):
-                c.execute("INSERT OR REPLACE INTO knowledge VALUES(?,?,?,?,?,?,?)",
+                c.execute("INSERT OR REPLACE INTO knowledge VALUES(?,?,?,?,?,?,?,?)",
                           (item["vendor"].casefold(),item["product"].casefold(),
-                           "version unspecified",key,item["evidence_id"],n["value"],day))
-    return answer, status
+                           "version unspecified",key,item["evidence_id"],n["value"],day,n["quote"]))
+    return answer, status, rid, False

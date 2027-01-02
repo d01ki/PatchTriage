@@ -124,3 +124,40 @@ test('detail page links web URLs only and explains the decision', async () => {
   assert.match(app.main.text,/Why Immediate\?/);assert.match(app.main.text,/javascript:alert/);
   assert.deepEqual(app.main.all(n=>n.tag==='a').map(a=>a.href),['https://nvd.nist.gov/x']);
 });
+
+const point=key=>({key,label:'x',source:'s',confidence:'low',evidence:[],confirm:true});
+const assetRow=(id,exposure)=>({id,at:'2026-01-01T00:00:00Z',cve:'CVE-2020-1234',latest:true,decision:'Scheduled',kev:false,poc:false,package:'p',version:'1',
+  target:'asset-'+id,target_id:id,exposure,reach:'unknown',code_path:'unknown',missing:['automatable'],reason:['nvd'],path:'p',tree:'t',review:true,review_seq:0,reviews:[],
+  outcomes:{yes:'Scheduled',no:'Defer'},points:['exploitation','system_exposure','automatable','human_impact'].map(point)});
+const aiNote=(finding,value,more)=>({field:'automatable',value,quote:'quote for '+finding,confidence:'low',assumptions:'',missing:'check '+finding,evidence_ids:['e'.repeat(64)],conflict:'',caution:'',
+  role:'triage',at:'2026-01-01T00:00:00Z',model:'m',run:finding==='a'?1:2,index:0,finding,current:true,...more});
+const openDetail=async (notes,finding,writes=null)=>{
+  const detail={cve:'CVE-2020-1234',feeds:{},decisions:[assetRow('a','open'),assetRow('b','small')],knowledge:[],notes,settings:{agents:true}};
+  const app=start(url=>ok(url.startsWith('/api/vulnerability')?detail:sample()),'?cve=CVE-2020-1234'+(finding?'&finding='+finding:''),'/vulnerability',writes);
+  await settle();await settle();
+  return {...app,uses:()=>app.main.all(n=>n.tag==='button'&&n.text.includes('Use in review'))};
+};
+
+test('a suggestion is offered only for the asset it was made for', async () => {
+  const notes=[aiNote('a','yes'),aiNote('b','no'),aiNote('a','no',{run:9,current:false,quote:'old words'})];
+  for(const [id,other] of [['a','b'],['b','a'],['a','b']]){
+    const app=await openDetail(notes,id);
+    assert.ok(app.main.text.includes('quote for '+id)&&!app.main.text.includes('quote for '+other));
+    assert.equal(app.uses().length,1,'history has no action');
+    assert.equal(app.main.text.includes('old words'),id==='a');
+  }
+  const none=await openDetail(notes,'');
+  assert.equal(none.uses().length,0);assert.match(none.main.text,/Select an affected asset/);assert.ok(!none.main.text.includes('quote for'));
+});
+
+test('a suggestion keeps what the analyst wrote and is sent as its origin', async () => {
+  const writes=[],app=await openDetail([aiNote('a','yes'),aiNote('a','no',{run:3,caution:'The quoted sentence contains "no".'})],'a',writes);
+  assert.match(app.main.text,/meaning is not verified.*contains "no"/s);
+  const input=app.main.all(n=>n.tag==='input')[0];input.focus=()=>{};input.value='ticket 42';
+  const origin=()=>app.main.all(n=>n.textContent==='Started from a suggestion').length;
+  app.uses()[0].onclick();app.uses()[1].onclick();
+  assert.equal(input.value,'ticket 42');assert.equal(origin(),1);
+  const submit=()=>app.main.all(n=>n.tag==='form')[0].onsubmit({preventDefault(){}});
+  await submit();
+  assert.deepEqual(writes[0].adopted,[{run:3,index:0}]);assert.equal(writes[0].auto,'no');assert.equal(writes[0].evidence,'ticket 42');
+});

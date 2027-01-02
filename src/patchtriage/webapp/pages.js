@@ -109,7 +109,8 @@ const pointNames={exploitation:'Exploitation',system_exposure:'System exposure',
 function vulnerability(data){
  const f=data.feeds,known=Object.keys(f).length>0
  const latest=data.decisions.filter(r=>r.latest).sort(byPriority)
- const row=latest.find(r=>r.id===new URLSearchParams(location.search).get('finding'))||latest[0]
+ const chosen=latest.find(r=>r.id===new URLSearchParams(location.search).get('finding'))||(latest.length===1?latest[0]:null)
+ const row=chosen||latest[0]
  const crumbs=el(root,'nav',null,'crumbs');crumbs.setAttribute('aria-label','Breadcrumb')
  const origin=/finding=/.test(location.search)?'Triage':'Intelligence'
  button(crumbs,origin,()=>navigate(origin),{symbol:'left',kind:'link'})
@@ -129,9 +130,9 @@ function vulnerability(data){
  const summary=f.kev?.description||f.nvd?.description||f.cve?.title||f.github?.title
  if(summary)el(root,'p',summary,'lead')
  const grid=el(root,'div',null,'detail'+(row?'':' single')),main=el(grid,'div'),side=row?el(grid,'div'):null
- if(row){why(main,row);affected(side,latest,row);review(side,row);history(side,data.decisions.filter(r=>r.id===row.id))}
+ if(row){why(main,row);affected(side,latest,row);review(side,row,chosen);history(side,data.decisions.filter(r=>r.id===row.id))}
  intelligenceCard(main,data)
- if(data.settings.agents)agentCard(main,data,row)
+ if(data.settings.agents)agentCard(main,data,chosen,latest.length)
 }
 function why(parent,row){
  const box=panel(parent,'Why '+row.decision+'?',{scope:row.package+' '+row.version+' on '+row.target})
@@ -172,35 +173,45 @@ function suggestion(parent,s,row){
  const box=el(parent,'div',null,'note'),effect=s.field==='automatable'&&row.outcomes?.[s.value]
  el(box,'strong',(pointNames[s.field]||s.field)+': '+title(s.value));badge(box,'Suggestion')
  el(box,'p',s.reason+(effect?' Confirming it '+(effect===row.decision?'keeps '+effect:'changes '+row.decision+' to '+effect)+'.':''))
- button(box,'Use in review',()=>adopt('auto',s.value,s.source+': '+s.reason),{kind:'small'})
+ button(box,'Use in review',()=>adopt('auto',s.value,{text:s.source+': '+s.reason}),{kind:'small'})
 }
-function review(parent,row){
+function review(parent,row,chosen){
  const box=panel(parent,'Review',{scope:row.review?'Needs review':'Confirmed'})
  if(row.missing.length)el(box,'p','Unconfirmed inputs: '+row.missing.map(k=>(pointNames[k]||k).toLowerCase()).join(', ')+'. Conservative defaults apply until then.','notice')
  if(row.evidence)el(box,'p','Recorded '+stamp(row.reviewed_at)+': '+row.evidence)
- const offers=el(box,'div'),form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''},controls={}
+ const offers=el(box,'div'),form=el(box,'form',null,'fields'),values={reach:row.reach,code:row.code_path,auto:''},controls={},basis={}
  const field=(label,key,options)=>{
   const wrap=el(form,'div',null,'field');el(wrap,'span',label)
-  controls[key]=select(wrap,options,label,values[key],v=>{values[key]=v})
+  controls[key]=select(wrap,options,label,values[key],v=>{values[key]=v;if(basis[key]&&basis[key].value!==v){delete basis[key];showBasis()}})
  }
  field('Reachability','reach',Object.entries(reaches).map(([k,[label]])=>[k,label]))
  field('Code path','code',[['unknown','Unknown'],['called','Function called'],['not_called','No call observed']])
  field('Automatable','auto',[['','Keep current value'],...['yes','no'].map(v=>[v,title(v)+(row.outcomes?' (decision: '+row.outcomes[v]+')':'')])])
- const wrap=el(form,'label',null,'field');el(wrap,'span','Evidence')
+ const from=el(form,'div')
+ const wrap=el(form,'label',null,'field');el(wrap,'span','Your evidence')
  const input=el(wrap,'input');input.placeholder='Trace, configuration or ticket (required)';input.required=true;input.maxLength=500
- // Suggestions only fill the form. The analyst checks, edits and confirms.
- adopt=(key,value,text)=>{
-  values[key]=controls[key].value=value;input.value=text.slice(0,500);input.focus()
-  notify('Filled in below. Check the evidence, then confirm.')
+ // A suggestion sets a value and is recorded as its origin. It never writes
+ // the evidence, which has to be what the analyst found out.
+ function showBasis(){
+  from.replaceChildren()
+  for(const [key,b] of Object.entries(basis)){
+   const line=el(from,'div',null,'note');el(line,'strong','Started from a suggestion');el(line,'p',b.text)
+   button(line,'Remove',()=>{delete basis[key];values[key]=controls[key].value=key==='auto'?'':row.reach;showBasis();input.focus()},{kind:'small'})
+  }
  }
- for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
+ adopt=(key,value,origin)=>{
+  values[key]=controls[key].value=value;basis[key]={...origin,value};showBasis();input.focus()
+  notify('Value selected below. Write down what you checked, then confirm.')
+ }
+ if(chosen)for(const s of row.policy?.suggestions||[])suggestion(offers,{...s,source:'Published CVSS metrics'},row)
  const save=button(form,'Confirm and reassess',null,{kind:'primary'});save.type='submit';save.onclick=null
  const problem=el(form,'p',null,'form-error');problem.setAttribute('role','alert')
  el(box,'p','Can external input reach the affected function? A WAF alone is not sufficient evidence. System exposure is edited in Assets.','quiet')
  form.onsubmit=async e=>{
   e.preventDefault();save.disabled=true;problem.textContent=''
   try{
-   await send({action:'review',id:row.id,at:row.at,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto})
+   await send({action:'review',id:row.id,at:row.at,evidence:input.value,reach:values.reach,code_path:values.code,auto:values.auto,
+    adopted:Object.values(basis).filter(b=>b.run).map(b=>({run:b.run,index:b.index}))})
    notify('Review saved. The decision was recalculated.');refresh()
   }catch(err){problem.textContent=err.message;save.disabled=false}
  }
@@ -232,7 +243,7 @@ function intelligenceCard(parent,data){
  }
 }
 // Why a request gave no suggestion, in words the user can act on.
-const agentReasons={off:'AI agents are off',no_records:'NVD has no record of this CVE yet',lookup_failed:'The NVD record could not be read. Try again in a minute',
+const agentReasons={off:'AI agents are off',changed:'The asset or its evidence has changed. Reload the page',no_records:'NVD has no record of this CVE yet',lookup_failed:'The NVD record could not be read. Try again in a minute',
  not_configured:'The AI provider is not configured completely. See Settings',budget:'The daily request limit is reached',
  running:'A request for this finding is already running',repeated:'Two answers were rejected today. It is tried again tomorrow',
  done:'No finding is waiting for research',ValueError:'Rejected: the answer did not quote its evidence',
@@ -240,9 +251,9 @@ const agentReasons={off:'AI agents are off',no_records:'NVD has no record of thi
  'HTTP 400':'The provider refused the request. Check that the model supports tool calls',
  'HTTP 401':'API key rejected','HTTP 402':'The provider account has no credit','HTTP 403':'API key rejected','HTTP 404':'Model or address not found','HTTP 429':'Provider rate limit reached'}
 const agentReason=s=>agentReasons[s]||(/Timeout/.test(s)?'The provider did not answer in time':/^HTTP 5/.test(s)?'The provider is unavailable':/Connect|Connection/.test(s)?'No connection to the provider':'Failed ('+s+')')
-function agentCard(parent,data,row){
+function agentCard(parent,data,row,assets){
  const box=panel(parent,'AI research',{scope:'Unconfirmed suggestions'})
- for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · '+k.evidence)
+ for(const k of data.knowledge)el(box,'p','Placement hypothesis from '+k.cve+' (version unverified): '+k.placement+' · quoted from KEV: "'+k.quote+'"')
  const actions=el(box,'div',null,'row'),out=el(box,'div')
  const run=(label,payload)=>button(actions,label,async e=>{
   const b=e.currentTarget;b.disabled=true;out.replaceChildren();el(out,'p','Researching…','quiet').id='agent-step';setTimeout(watchAgents,300)
@@ -252,21 +263,30 @@ function agentCard(parent,data,row){
    for(const n of r.notes)note(out,n,row)
   }catch(err){out.replaceChildren();el(out,'p',err.message,'form-error')}finally{b.disabled=false}
  },{symbol:'sparkles'})
- for(const n of data.notes||[])note(out,n,row)
+ // Product notes fit every asset. Assessment notes belong to one of them.
+ const notes=(data.notes||[]).filter(n=>!n.finding||n.finding===row?.id)
+ for(const n of notes.filter(n=>n.current))note(out,n,row)
  run('Research product',{})
  if(row)run('Suggest assessment',{id:row.id})
+ else if(assets)el(box,'p','Select an affected asset to see or request suggestions for it.','quiet')
+ const old=notes.filter(n=>!n.current)
+ if(!old.length)return
+ const past=el(box,'details',null,'log');el(past,'summary','Earlier suggestions ('+old.length+')')
+ el(past,'p','The records, the asset or the AI settings have changed since. They cannot be used in a review.','quiet')
+ for(const n of old){el(past,'small',title(n.role)+' · '+stamp(n.at)+' · '+n.model,'quiet');note(past,n)}
 }
 function note(parent,n,row){
  const box=el(parent,'div',null,'note')
  el(box,'strong',n.field.replaceAll('_',' ')+': '+n.value);badge(box,n.confidence+' confidence')
  if(n.conflict)el(box,'p',n.conflict,'notice')
- if(n.quote)el(box,'blockquote',n.quote)
+ if(n.caution)el(box,'p',n.caution,'notice')
+ if(n.quote){el(box,'blockquote',n.quote);el(box,'small','Quote found in the record. Its meaning is not verified.')}
  if(n.assumptions)el(box,'p','Assumptions: '+n.assumptions)
  if(n.missing)el(box,'p','To check: '+n.missing)
  el(box,'small','Evidence: '+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', '))
- if(!row||n.conflict)return
+ if(!row||n.conflict||!n.current||n.finding!==row.id)return
  const key={automatable:'auto',reachability:'reach'}[n.field]
- if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,'AI suggestion, "'+n.quote+'" ('+n.evidence_ids.map(id=>String(id).slice(0,12)).join(', ')+'). To check: '+n.missing),{kind:'small'})
+ if(key&&row.latest)button(box,'Use in review',()=>adopt(key,n.value,{run:n.run,index:n.index,text:'AI, '+n.model+': "'+n.quote+'"'+(n.missing?' To check: '+n.missing:'')}),{kind:'small'})
  if(n.field==='system_exposure')button(box,'Set in Assets',()=>openAsset(row.target_id),{kind:'small'})
 }
 

@@ -1,5 +1,4 @@
 """Run with Playwright and an editable install. Only a temporary workspace is used."""
-import re
 import sys
 import tempfile
 import threading
@@ -7,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from playwright.sync_api import expect, sync_playwright
 
-from patchtriage import monitor, targets, watch
+from patchtriage import monitor, review, targets, watch
 from patchtriage.models import Finding
 from patchtriage.webapp import continuous, server
 from test_continuous import catalog, sample
@@ -112,15 +111,21 @@ def suggestions(page, url):
         expect(offers).to_have_count(2)
         expect(page.locator("#monitor main")).to_contain_text("Published metrics suggest no")
         assert page.locator(".route").inner_text() == before
-        offers.nth(0).click()
         evidence = page.get_by_placeholder("Trace, configuration or ticket")
-        expect(evidence).to_have_value(re.compile("local"))
+        evidence.fill("Shell accounts reviewed, ticket 7")
+        for offer in (1, 0):  # published metrics, then the agent: neither writes the evidence
+            offers.nth(offer).click()
+            expect(evidence).to_have_value("Shell accounts reviewed, ticket 7")
+        expect(page.get_by_text("Started from a suggestion")).to_have_count(1)
         expect(page.get_by_role("combobox", name="Automatable")).to_have_value("no")
         if SHOTS:
             page.set_viewport_size({"width": 1440, "height": 1500})
             page.screenshot(path=SHOTS + "/review.png")
         page.get_by_role("button", name="Confirm and reassess").click()
         expect(page.locator(".route")).to_contain_text("A:No")
+        stored = [r for r in review.project(continuous.private(session), watch.timeline(
+            continuous.private(session), targets.load_targets(session)), detail=True) if r["latest"]][0]["reviews"][0]
+        assert stored["evidence"] == "Shell accounts reviewed, ticket 7" and stored["adopted"][0]["quote"] == note["quote"]
     print("Suggestion, analyst confirmation and reassessment OK")
 
 
